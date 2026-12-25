@@ -11,6 +11,7 @@ export type InputEvent =
   | { type: 'resetStats'; time: number }
   | { type: 'mute'; time: number }
   | { type: 'weapon'; time: number }
+  | { type: 'knife'; time: number }
   | { type: 'bay'; time: number }
   | { type: 'mode'; time: number; index: number };
 
@@ -111,6 +112,7 @@ export class InputManager {
     else if (kb.resetStats && event.code === kb.resetStats) this.queue.push({ type: 'resetStats', time: event.timeStamp });
     else if (kb.mute && event.code === kb.mute) this.queue.push({ type: 'mute', time: event.timeStamp });
     else if (kb.weapon && event.code === kb.weapon) this.queue.push({ type: 'weapon', time: event.timeStamp });
+    else if (kb.knife && event.code === kb.knife) this.queue.push({ type: 'knife', time: event.timeStamp });
     else if (kb.bay && event.code === kb.bay) this.queue.push({ type: 'bay', time: event.timeStamp });
     else if (/^Digit[1-9]$/.test(event.code)) this.queue.push({ type: 'mode', time: event.timeStamp, index: Number(event.code.slice(-1)) - 1 });
     else if (event.code === 'Digit0') this.queue.push({ type: 'mode', time: event.timeStamp, index: 9 });

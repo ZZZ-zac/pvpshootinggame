@@ -117,6 +117,14 @@ export interface RemoteAvatar {
   lastHpDrawn: number;
   lastNameDrawn: string;
   lastTeamDrawn: PvPTeam;
+  torso: THREE.Group;
+  armLeft: THREE.Group;
+  armRight: THREE.Group;
+  legLeft: THREE.Group;
+  legRight: THREE.Group;
+  movePhase: number;
+  smoothSpeed: number;
+  lastAnimPos: THREE.Vector3;
 }
 
 export interface PvPCallbacks {
@@ -630,11 +638,14 @@ export class PvPNetwork {
 
   private createAvatar(id: string, name: string, team: PvPTeam): RemoteAvatar {
     const group = new THREE.Group();
+    const torso = new THREE.Group();
+    group.add(torso);
     const hitboxes: THREE.Mesh[] = [];
     const shirtMeshes: THREE.Mesh[] = [];
     const shirtMat = team === 'blue' ? blueShirtMat : goldShirtMat;
 
     const addPart = (
+      parent: THREE.Object3D,
       size: [number, number, number],
       pos: [number, number, number],
       mat: THREE.Material,
@@ -645,41 +656,57 @@ export class PvPNetwork {
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(...pos);
       mesh.receiveShadow = true;
-      group.add(mesh);
+      parent.add(mesh);
       if (isShirt) shirtMeshes.push(mesh);
       if (part) {
         const hb = new THREE.Mesh(geo, invisMat);
         hb.position.set(...pos);
         hb.userData.hitbox = part;
         hb.userData.pvpId = id;
-        group.add(hb);
+        parent.add(hb);
         hitboxes.push(hb);
       }
     };
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(6.3, 12, 10), skinMat);
     head.position.set(0, 66, 0);
-    group.add(head);
+    torso.add(head);
 
     const helmet = new THREE.Mesh(new THREE.SphereGeometry(6.9, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), helmetMat);
     helmet.position.set(0, 66.5, 0);
-    group.add(helmet);
+    torso.add(helmet);
 
     const headHb = new THREE.Mesh(new THREE.SphereGeometry(7.0, 10, 8), invisMat);
     headHb.position.set(0, 66.4, 0);
     headHb.userData.hitbox = 'head';
     headHb.userData.pvpId = id;
-    group.add(headHb);
+    torso.add(headHb);
     hitboxes.push(headHb);
 
-    addPart([28, 22, 16], [0, 50, 0], shirtMat, 'chest', true);
-    addPart([27, 10, 17.5], [0, 48, 0], vestMat);
-    addPart([24, 12, 14], [0, 33, 0], shirtMat, 'stomach', true);
-    addPart([8, 30, 10], [-18, 44, 0], shirtMat, 'armLeft', true);
-    addPart([8, 30, 10], [18, 44, 0], shirtMat, 'armRight', true);
-    addPart([11, 32, 14], [-7.5, 16, 0], pantsMat, 'legLeft');
-    addPart([11, 32, 14], [7.5, 16, 0], pantsMat, 'legRight');
-    addPart([3.5, 4.5, 32], [14, 48, -14], gunMat);
+    addPart(torso, [28, 22, 16], [0, 50, 0], shirtMat, 'chest', true);
+    addPart(torso, [27, 10, 17.5], [0, 48, 0], vestMat);
+    addPart(torso, [24, 12, 14], [0, 33, 0], shirtMat, 'stomach', true);
+
+    const armLeft = new THREE.Group();
+    armLeft.position.set(-18, 57, 0);
+    addPart(armLeft, [8, 30, 10], [0, -13, 0], shirtMat, 'armLeft', true);
+    torso.add(armLeft);
+
+    const armRight = new THREE.Group();
+    armRight.position.set(18, 57, 0);
+    addPart(armRight, [8, 30, 10], [0, -13, 0], shirtMat, 'armRight', true);
+    addPart(armRight, [3.5, 4.5, 32], [-4, -9, -14], gunMat);
+    torso.add(armRight);
+
+    const legLeft = new THREE.Group();
+    legLeft.position.set(-7.5, 32, 0);
+    addPart(legLeft, [11, 32, 14], [0, -16, 0], pantsMat, 'legLeft');
+    group.add(legLeft);
+
+    const legRight = new THREE.Group();
+    legRight.position.set(7.5, 32, 0);
+    addPart(legRight, [11, 32, 14], [0, -16, 0], pantsMat, 'legRight');
+    group.add(legRight);
 
     const labelCanvas = document.createElement('canvas');
     labelCanvas.width = 256;
@@ -715,6 +742,14 @@ export class PvPNetwork {
       lastHpDrawn: 100,
       lastNameDrawn: name,
       lastTeamDrawn: team,
+      torso,
+      armLeft,
+      armRight,
+      legLeft,
+      legRight,
+      movePhase: Math.random() * Math.PI * 2,
+      smoothSpeed: 0,
+      lastAnimPos: new THREE.Vector3(spawn.x, 0, spawn.z),
     };
     this.avatars.set(id, avatar);
     return avatar;
@@ -735,6 +770,7 @@ export class PvPNetwork {
     // Snap immediately on first packet or large teleports (round respawn / bay switch)
     if (isNew || avatar.group.position.distanceToSquared(avatar.targetPos) > 350 * 350) {
       avatar.group.position.copy(avatar.targetPos);
+      avatar.lastAnimPos.copy(avatar.targetPos);
       avatar.group.rotation.y = s.yaw;
     }
     if (avatar.alive && !s.alive) avatar.deathAt = performance.now();
@@ -760,6 +796,28 @@ export class PvPNetwork {
       while (dy < -Math.PI) dy += Math.PI * 2;
       avatar.group.rotation.y += dy * lerpAlpha;
       avatar.group.scale.y = avatar.crouch ? 0.75 : 1;
+
+      if (dt > 0.0005 && avatar.alive) {
+        const dx = avatar.group.position.x - avatar.lastAnimPos.x;
+        const dz = avatar.group.position.z - avatar.lastAnimPos.z;
+        const dist = Math.hypot(dx, dz);
+        const instSpeed = dist < 120 ? dist / dt : 0;
+        avatar.smoothSpeed += (instSpeed - avatar.smoothSpeed) * Math.min(1, dt * 10);
+        const moveFactor = Math.min(1, avatar.smoothSpeed / 160);
+        if (moveFactor > 0.03) {
+          avatar.movePhase += (4.5 + moveFactor * 8.0) * dt;
+        }
+        const stride = Math.sin(avatar.movePhase);
+        const swing = moveFactor * 0.62;
+        avatar.legLeft.rotation.x = stride * swing;
+        avatar.legRight.rotation.x = -stride * swing;
+        avatar.armLeft.rotation.x = -stride * swing * 0.62;
+        avatar.armRight.rotation.x = stride * swing * 0.25; // keep gun hand steadier while running
+        const idleBreath = Math.sin(now * 0.0028 + avatar.targetYaw) * 0.55;
+        avatar.torso.position.y = Math.abs(stride) * 2.2 * moveFactor + idleBreath * (1 - moveFactor);
+        avatar.lastAnimPos.copy(avatar.group.position);
+      }
+
       if (avatar.alive) {
         avatar.group.rotation.z = 0;
         avatar.group.visible = true;

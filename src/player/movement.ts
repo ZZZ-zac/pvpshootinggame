@@ -105,23 +105,43 @@ const moveWithCollisions = (state: MotionState, dx: number, dy: number, dz: numb
   const height = currentHeight(state);
   const startFeet = p.y - state.eyeHeight;
   const wasGrounded = state.grounded;
+  const hw = CS2.playerHalfWidth;
+
   if (dx !== 0) {
+    const prevX = p.x;
     p.x += dx;
     for (const box of colliders) {
       if (!horizontalOverlap(state, box) || !verticalOverlap(state, box, height)) continue;
-      if ((wasGrounded || box.slopeZ) && tryStepUp(state, box, startFeet, height, colliders)) continue;
+      if (wasGrounded && tryStepUp(state, box, startFeet, height, colliders)) continue;
       if (box.slopeZ) continue;
-      p.x = dx > 0 ? box.minX - CS2.playerHalfWidth : box.maxX + CS2.playerHalfWidth;
+      // Push out along the nearest X face (prevents teleporting across wide slabs when overlapping)
+      const penMin = (p.x + hw) - box.minX;
+      const penMax = box.maxX - (p.x - hw);
+      const wasOverlappingX = prevX + hw > box.minX && prevX - hw < box.maxX;
+      if (wasOverlappingX) {
+        if (penMin <= penMax && dx < 0) continue; // moving away from minX
+        if (penMax < penMin && dx > 0) continue;  // moving away from maxX
+      }
+      p.x = penMin <= penMax ? box.minX - hw : box.maxX + hw;
       state.velocity.x = 0;
     }
   }
   if (dz !== 0) {
+    const prevZ = p.z;
     p.z += dz;
     for (const box of colliders) {
       if (!horizontalOverlap(state, box) || !verticalOverlap(state, box, height)) continue;
-      if ((wasGrounded || box.slopeZ) && tryStepUp(state, box, startFeet, height, colliders)) continue;
+      if (wasGrounded && tryStepUp(state, box, startFeet, height, colliders)) continue;
       if (box.slopeZ) continue;
-      p.z = dz > 0 ? box.minZ - CS2.playerHalfWidth : box.maxZ + CS2.playerHalfWidth;
+      // Push out along the nearest Z face (prevents teleporting from Z=115 to Z=-1716 across balcony slabs!)
+      const penMin = (p.z + hw) - box.minZ;
+      const penMax = box.maxZ - (p.z - hw);
+      const wasOverlappingZ = prevZ + hw > box.minZ && prevZ - hw < box.maxZ;
+      if (wasOverlappingZ) {
+        if (penMin <= penMax && dz < 0) continue; // moving away from minZ
+        if (penMax < penMin && dz > 0) continue;  // moving away from maxZ
+      }
+      p.z = penMin <= penMax ? box.minZ - hw : box.maxZ + hw;
       state.velocity.z = 0;
     }
   }

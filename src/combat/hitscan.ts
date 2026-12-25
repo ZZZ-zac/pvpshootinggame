@@ -40,7 +40,8 @@ export const computeSpreadDegrees = (
       1,
       (horizontalSpeed - CS2.accurateStopSpeed) / Math.max(1, effectiveMaxSpeed - CS2.accurateStopSpeed),
     );
-    spread += weapon.inaccuracyMove * Math.pow(ratio, 0.75);
+    const curveExp = weapon.auto ? 1.35 : 0.75;
+    spread += weapon.inaccuracyMove * Math.pow(ratio, curveExp);
   }
   if (weapon.scoped && !scoped && weapon.inaccuracyUnscoped) {
     spread += weapon.inaccuracyUnscoped;

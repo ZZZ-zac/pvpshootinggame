@@ -27,7 +27,7 @@ export const CS2 = {
 
 export type HitboxName = 'head' | 'chest' | 'stomach' | 'armLeft' | 'armRight' | 'legLeft' | 'legRight';
 
-export type WeaponId = 'awp' | 'ak47' | 'm4a1' | 'm4a4' | 'deagle';
+export type WeaponId = 'awp' | 'ak47' | 'm4a1' | 'm4a4' | 'deagle' | 'karambit';
 
 /**
  * Cumulative per-bullet recoil offsets in degrees, relative to bullet 1 (0, 0).
@@ -66,14 +66,15 @@ export interface WeaponDefinition {
   inaccuracyJump: number; // degrees while airborne
   inaccuracyUnscoped?: number; // extra degrees when firing sniper without scope
   recoil: RecoilTable;
+  melee?: boolean;
 }
 
 export const HITBOX_MULTIPLIERS: Record<HitboxName, number> = {
   head: 4.0,
   chest: 1.0,
-  stomach: 1.25,
-  armLeft: 1.0,
-  armRight: 1.0,
+  stomach: 0.88,
+  armLeft: 0.75,
+  armRight: 0.75,
   legLeft: 0.75,
   legRight: 0.75,
 };
@@ -87,8 +88,7 @@ export const calculateCs2Damage = (
   const distFalloff = Math.pow(weapon.rangeModifier, distance / 500);
   const partMult = part === 'head' ? weapon.headshotMultiplier : HITBOX_MULTIPLIERS[part];
   let dmg = weapon.baseDamage * distFalloff * partMult;
-  const isArmoredPart = hasArmor && part !== 'legLeft' && part !== 'legRight';
-  if (isArmoredPart) {
+  if (hasArmor) {
     dmg *= weapon.armorPenetration;
   }
   return Math.max(1, Math.floor(dmg));
@@ -98,7 +98,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   awp: {
     id: 'awp', label: 'AWP', calibre: '.338 LAPUA', magazine: 5, reserve: 10, // post-Mar 2026: 2 spare mags
     cycleTime: 1.455, reloadTime: 3.67, deployTime: 1.25,
-    maxSpeed: 200, scopedMaxSpeed: 100, scoped: true, bolt: true, auto: false,
+    maxSpeed: 145, scopedMaxSpeed: 145, scoped: true, bolt: true, auto: false,
     baseDamage: 115, armorPenetration: 0.975, headshotMultiplier: 4.0, rangeModifier: 0.99,
     accurateSpeedRatio: 0.34,
     inaccuracyStand: 0.03, inaccuracyCrouch: 0.02, inaccuracyMove: 9.5, inaccuracyJump: 12.0,
@@ -111,7 +111,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     maxSpeed: 215, scoped: false, bolt: false, auto: true,
     baseDamage: 36, armorPenetration: 0.775, headshotMultiplier: 4.0, rangeModifier: 0.98, maxRange: 1500,
     accurateSpeedRatio: 0.34,
-    inaccuracyStand: 0.18, inaccuracyCrouch: 0.11, inaccuracyMove: 8.5, inaccuracyJump: 9.5,
+    inaccuracyStand: 0.18, inaccuracyCrouch: 0.11, inaccuracyMove: 6.2, inaccuracyJump: 9.5,
     // Measured CS2 1.41.9.0 cumulative recoil (30 bullets, degrees, +pitch up, +yaw right)
     recoil: {
       pitch: [
@@ -132,7 +132,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     maxSpeed: 225, scoped: false, bolt: false, auto: true,
     baseDamage: 38, armorPenetration: 0.70, headshotMultiplier: 3.48, rangeModifier: 0.94, maxRange: 1500,
     accurateSpeedRatio: 0.34,
-    inaccuracyStand: 0.12, inaccuracyCrouch: 0.08, inaccuracyMove: 7.0, inaccuracyJump: 8.5,
+    inaccuracyStand: 0.12, inaccuracyCrouch: 0.08, inaccuracyMove: 5.0, inaccuracyJump: 8.5,
     // Measured CS2 1.41.9.0 cumulative recoil (20 bullets, degrees, +pitch up, +yaw right)
     recoil: {
       pitch: [
@@ -151,7 +151,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     maxSpeed: 225, scoped: false, bolt: false, auto: true,
     baseDamage: 33, armorPenetration: 0.70, headshotMultiplier: 4.0, rangeModifier: 0.97, maxRange: 1500,
     accurateSpeedRatio: 0.34,
-    inaccuracyStand: 0.15, inaccuracyCrouch: 0.09, inaccuracyMove: 7.5, inaccuracyJump: 9.0,
+    inaccuracyStand: 0.15, inaccuracyCrouch: 0.09, inaccuracyMove: 5.3, inaccuracyJump: 9.0,
     // Measured CS2 1.41.9.0 cumulative recoil (30 bullets, degrees, +pitch up, +yaw right)
     recoil: {
       pitch: [
@@ -179,9 +179,18 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
       yaw: [0.00, 0.15, -0.35, 0.45, -0.60, 0.55, -0.45],
     },
   },
+  karambit: {
+    id: 'karambit', label: 'KARAMBIT', calibre: 'MELEE', magazine: 1, reserve: 0,
+    cycleTime: 0.45, reloadTime: 0.1, deployTime: 0.95,
+    maxSpeed: 250, scoped: false, bolt: false, auto: false, melee: true,
+    baseDamage: 55, armorPenetration: 0.85, headshotMultiplier: 1.85, rangeModifier: 1.0, maxRange: 110,
+    accurateSpeedRatio: 1.0,
+    inaccuracyStand: 0, inaccuracyCrouch: 0, inaccuracyMove: 0, inaccuracyJump: 0,
+    recoil: { pitch: [0], yaw: [0] },
+  },
 };
 
-export const WEAPON_ORDER: WeaponId[] = ['awp', 'ak47', 'm4a1', 'm4a4', 'deagle'];
+export const WEAPON_ORDER: WeaponId[] = ['awp', 'ak47', 'm4a1', 'm4a4', 'deagle', 'karambit'];
 
 export type TargetMode =
   | 'fixed'

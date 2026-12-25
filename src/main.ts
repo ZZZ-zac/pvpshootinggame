@@ -94,6 +94,7 @@ const SHELL_SPECS: Record<WeaponId, { radius: number; length: number; color: num
   m4a1: { radius: 0.36, length: 2.4, color: 0xcfae52, speedRight: 128, speedUp: 120, backSpeed: 30 },
   m4a4: { radius: 0.36, length: 2.4, color: 0xd4b24f, speedRight: 132, speedUp: 126, backSpeed: 32 },
   deagle: { radius: 0.6, length: 1.9, color: 0xe2be55, speedRight: 118, speedUp: 145, backSpeed: 40 },
+  karambit: { radius: 0.1, length: 0.1, color: 0x1a6be0, speedRight: 0, speedUp: 0, backSpeed: 0 },
 };
 const shellGeos = Object.fromEntries(
   WEAPON_ORDER.map((id) => {
@@ -318,8 +319,11 @@ const cycleBay = (): void => {
   switchBay(next.id);
 };
 
+let lastGunId: WeaponId = 'awp';
+
 const switchWeapon = (id: WeaponId): void => {
   if (weapon.def.id === id) return;
+  if (weapon.def.id !== 'karambit') lastGunId = weapon.def.id;
   player.camera.remove(gunModel.group);
   weapon = weapons[id];
   weapon.draw(); // CS2-style deploy timer & unscope on switch
@@ -330,6 +334,11 @@ const switchWeapon = (id: WeaponId): void => {
   player.camera.add(gunModel.group);
   ui.setWeapon(id);
   audio.weaponSwitch();
+};
+
+const toggleKnife = (): void => {
+  if (weapon.def.id === 'karambit') switchWeapon(lastGunId);
+  else switchWeapon('karambit');
 };
 
 const cycleWeapon = (): void => {
@@ -364,6 +373,7 @@ const advanceTo = (time: number): void => {
 const fire = (): void => {
   if (!weapon.canFire) return;
   if (pvp.connected && !pvp.localAlive) return;
+  const isMelee = Boolean(weapon.def.melee);
   const scopedShot = weapon.visualScoped;
   player.syncCamera(1);
   spawner.setTime(simulationTime, settings);
@@ -372,7 +382,7 @@ const fire = (): void => {
   weapon.fire();
   stats.shots++;
   boltSoundPlayed = false;
-  muzzleFlashUntil = nowMs() + 55;
+  if (!isMelee) muzzleFlashUntil = nowMs() + 55;
   audio.shot(weapon.def.id);
   const result = traceShot(
     origin,
@@ -386,16 +396,16 @@ const fire = (): void => {
     scopedShot,
   );
   // Advance spray index & apply camera kick for the shot just fired
-  player.addRecoil(scopedShot, weapon.def.recoil, weapon.def.bolt);
+  if (!isMelee) player.addRecoil(scopedShot, weapon.def.recoil, weapon.def.bolt);
 
   // Compute tracer origin slightly offset from the gun barrel when unscoped
-  if (!scopedShot) {
+  if (!scopedShot && !isMelee) {
     const barrelOffset = new THREE.Vector3(11, -9, -28).applyQuaternion(player.camera.quaternion).add(origin);
     spawnTracer(barrelOffset, result.point);
   }
   // Broadcast shot tracer to connected PvP friends
   if (pvp.connected) {
-    pvp.sendShot(origin.x, origin.y, origin.z, result.point.x, result.point.y, result.point.z, weapon.def.id);
+    if (!isMelee) pvp.sendShot(origin.x, origin.y, origin.z, result.point.x, result.point.y, result.point.z, weapon.def.id);
     // Raycast against remote PvP player hitboxes
     const pvpMeshes = pvp.getHitboxMeshes();
     if (pvpMeshes.length > 0) {
@@ -421,14 +431,14 @@ const fire = (): void => {
             stats.score += part === 'head' ? 150 : 100;
             ui.toast(`擊殺 ${avatar.name}${part === 'head' ? ' (HS)' : ''}！`);
           }
-          if (!weapon.def.bolt) spawnShell(weapon.def.id);
+          if (!weapon.def.bolt && !isMelee) spawnShell(weapon.def.id);
           return;
         }
       }
     }
   }
   // Non-bolt guns eject their brass casing immediately on firing (AWP ejects on bolt pull)
-  if (!weapon.def.bolt) {
+  if (!weapon.def.bolt && !isMelee) {
     spawnShell(weapon.def.id);
   }
 
@@ -500,6 +510,9 @@ const handleEvent = (event: InputEvent): void => {
       break;
     case 'weapon':
       cycleWeapon();
+      break;
+    case 'knife':
+      toggleKnife();
       break;
     case 'fireUp':
       fireHeld = false;
@@ -614,9 +627,29 @@ const render = (alpha: number): void => {
   }
 
   gunModel.group.visible = !scoped;
-  const boltKick = weapon.def.bolt ? Math.sin(Math.min(1, weapon.progress) * Math.PI) : 0;
   const deployDrop = weapon.deployProgress * 12;
-  const kick = boltKick + (weapon.def.bolt ? 0 : weapon.fireKick * 0.65);
+  const isBolt = weapon.def.bolt;
+  const shotKick = isBolt ? 0 : weapon.fireKick;
+
+  // 4-phase bolt-action curve for AWP (0..0.22 lift, 0.22..0.52 pull back, 0.52..0.82 push forward, 0.82..1 lock)
+  const boltCycle = (p: number): { lift: number; pull: number } => {
+    const s = (t: number): number => {
+      const c = Math.max(0, Math.min(1, t));
+      return c * c * (3 - 2 * c);
+    };
+    if (p <= 0 || p >= 1) return { lift: 0, pull: 0 };
+    if (p < 0.22) return { lift: s(p / 0.22), pull: 0 };
+    if (p < 0.52) return { lift: 1, pull: s((p - 0.22) / 0.30) };
+    if (p < 0.82) return { lift: 1, pull: 1 - s((p - 0.52) / 0.30) };
+    return { lift: 1 - s((p - 0.82) / 0.18), pull: 0 };
+  };
+  const activeBolt = isBolt && weapon.phase === 'BOLT' ? boltCycle(weapon.progress) : { lift: 0, pull: 0 };
+  const boltGunRoll = activeBolt.lift * 0.16 + activeBolt.pull * 0.08;
+  const boltGunKickZ = activeBolt.pull * 2.4;
+
+  // Subtle firing recoil feel (snappier on rifles/Deagle, softer roll on suppressed M4A1-S)
+  const kickBackZ = isBolt ? Math.max(boltGunKickZ, weapon.fireKick * 6.5) : shotKick * (gunModel.suppressed ? 3.0 : 4.2);
+  const kickRiseX = isBolt ? weapon.fireKick * 0.12 : shotKick * (gunModel.suppressed ? 0.05 : 0.09);
 
   if (player.grounded && player.horizontalSpeed > 20) {
     bobPhase += (player.horizontalSpeed / 220) * 9.6 * frameDt;
@@ -624,96 +657,245 @@ const render = (alpha: number): void => {
   const bobX = Math.cos(bobPhase) * 0.6 * Math.min(1, player.horizontalSpeed / 180);
   const bobY = Math.abs(Math.sin(bobPhase)) * 0.75 * Math.min(1, player.horizontalSpeed / 180);
 
-  // Reload animation keyframes (0 -> 1 over weapon.def.reloadTime)
+  // Multi-stage reload animation:
+  // 1) Muzzle tilts UP to expose the mag well
+  // 2) Left hand extends to grip the old magazine, pulls it out & throws it FORWARD
+  // 3) Left hand drops below, pulls a fresh magazine UP and inserts it with a slap
+  // 4) Gun flattens level, then left hand cycles the bolt / slide / charging handle
   let reloadPosX = 0;
   let reloadPosY = 0;
   let reloadPosZ = 0;
   let reloadRotX = 0;
   let reloadRotY = 0;
   let reloadRotZ = 0;
-  let reloadBoltKick = 0;
+  let reloadBoltP = 0;
   let reloadSlideOffset = 0;
+  let reloadChargeOffset = 0;
   let magDrop = 0;
+  let magForward = 0;
+  let magSideX = 0;
   let magTiltX = 0;
+  let magRollZ = 0;
   let magVisible = true;
+  let handVisible = false;
+  let handX = -10;
+  let handY = -22;
+  let handZ = 8;
+  let handRotX = 0;
+  let handRotY = 0.25;
+  let handRotZ = 0;
 
-  if (weapon.phase === 'RELOAD') {
+  if (weapon.phase === 'RELOAD' && !weapon.def.melee) {
     const p = weapon.reloadProgress;
     const smooth = (t: number): number => {
       const c = Math.max(0, Math.min(1, t));
       return c * c * (3 - 2 * c);
     };
-    // 0.00-0.16 tilt & dip in, 0.16-0.88 hold tilted, 0.88-1.00 return
-    const pose = p < 0.16 ? smooth(p / 0.16) : p < 0.88 ? 1 : 1 - smooth((p - 0.88) / 0.12);
-    reloadPosX = -2.2 * pose;
-    reloadPosY = -4.2 * pose;
-    reloadPosZ = 2.0 * pose;
-    reloadRotX = -0.24 * pose;
-    reloadRotY = 0.22 * pose;
-    reloadRotZ = 0.38 * pose;
+    const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+    const magRestX = gunModel.magRestPos?.x ?? 0;
+    const magRestY = gunModel.magRestPos?.y ?? -4.8;
+    const magRestZ = gunModel.magRestPos?.z ?? -2.4;
 
-    if (p < 0.16) {
+    // 0.00-0.16 muzzle tilts UP, 0.16-0.78 held up exposing mag well, 0.78-0.86 flatten level
+    const pose = p < 0.16 ? smooth(p / 0.16) : p < 0.78 ? 1 : p < 0.86 ? 1 - smooth((p - 0.78) / 0.08) : 0;
+    reloadPosX = -2.2 * pose;
+    reloadPosY = -1.6 * pose;
+    reloadPosZ = 2.6 * pose;
+    reloadRotX = 0.58 * pose; // Positive X rotation lifts muzzle UP
+    reloadRotY = 0.22 * pose;
+    reloadRotZ = 0.34 * pose;
+
+    if (p < 0.14) {
+      // Lifting gun up to expose magazine
       magDrop = 0;
-    } else if (p < 0.38) {
-      // Mag drops out downward
-      const t = smooth((p - 0.16) / 0.22);
-      magDrop = t * 22;
-      magTiltX = t * 0.45;
-    } else if (p < 0.48) {
-      // Brief pause while grabbing fresh mag
-      magDrop = 22;
+    } else if (p < 0.24) {
+      // Left hand extends from lower-left to grip the magazine
+      const t = smooth((p - 0.14) / 0.10);
+      handVisible = true;
+      handX = lerp(-12, magRestX - 1.2, t);
+      handY = lerp(-22, magRestY - 1.8, t);
+      handZ = lerp(12, magRestZ + 1.8, t);
+      handRotX = lerp(-0.3, 0.15, t);
+      handRotZ = lerp(0.35, -0.1, t);
+    } else if (p < 0.44) {
+      // Left hand pulls old mag out and throws it FORWARD (-Z) with a tumble
+      const t = smooth((p - 0.24) / 0.20);
+      magDrop = Math.sin(t * Math.PI * 0.5) * 14 + t * 4;
+      magForward = -t * 36;
+      magSideX = -t * 7;
+      magTiltX = t * 2.2;
+      magRollZ = t * 0.85;
+
+      handVisible = true;
+      // Hand follows partway forward to toss, then flicks open
+      const toss = smooth(Math.min(1, t * 1.4));
+      handX = lerp(magRestX - 1.2, magRestX - 4.2, toss);
+      handY = lerp(magRestY - 1.8, magRestY - 7.5, toss);
+      handZ = lerp(magRestZ + 1.8, magRestZ - 14.5, toss);
+      handRotX = lerp(0.15, -0.45, toss);
+      handRotZ = lerp(-0.1, 0.28, toss);
+    } else if (p < 0.54) {
+      // Hand dips below frame to grab a fresh magazine
+      const t = smooth((p - 0.44) / 0.10);
       magVisible = false;
+      handVisible = t < 0.85;
+      handX = lerp(magRestX - 4.2, magRestX - 2.0, t);
+      handY = lerp(magRestY - 7.5, -26, t);
+      handZ = lerp(magRestZ - 14.5, magRestZ + 2.5, t);
+      handRotX = lerp(-0.45, -0.15, t);
     } else if (p < 0.72) {
-      // Fresh mag slides up into the well
-      const t = smooth((p - 0.48) / 0.24);
-      magDrop = (1 - t) * 22;
-      magTiltX = (1 - t) * 0.35;
-    } else if (p < 0.79) {
-      // Crisp seating bump
-      const bump = Math.sin(((p - 0.72) / 0.07) * Math.PI);
-      reloadPosY += bump * 1.6;
-      reloadRotX += bump * 0.06;
-    } else if (p < 0.90) {
-      // Charge / rack action per weapon type
-      const charge = Math.sin(((p - 0.79) / 0.11) * Math.PI);
-      if (weapon.def.bolt) {
-        reloadBoltKick = charge;
+      // Fresh magazine brought up from below and inserted cleanly into mag well
+      const t = smooth((p - 0.54) / 0.18);
+      magDrop = (1 - t) * 24;
+      magForward = -(1 - t) * (gunModel.rockMag ? 6.5 : 1.5);
+      magTiltX = (1 - t) * (gunModel.rockMag ? 0.65 : 0.3);
+
+      handVisible = true;
+      handX = magRestX - 1.0;
+      handY = magRestY - magDrop - 2.6;
+      handZ = magRestZ + magForward + 1.6;
+      handRotX = lerp(-0.15, 0.2, t);
+      handRotZ = -0.08;
+    } else if (p < 0.78) {
+      // Crisp upward seating slap micro-jolt
+      const bump = Math.sin(((p - 0.72) / 0.06) * Math.PI);
+      reloadPosY += bump * 2.2;
+      reloadRotX += bump * 0.08;
+
+      handVisible = true;
+      handX = magRestX - 1.0;
+      handY = magRestY - 2.6 + bump * 1.6;
+      handZ = magRestZ + 1.6;
+      handRotX = 0.25;
+    } else if (p < 0.86) {
+      // Gun flattens back to level; hand moves smoothly up toward bolt/charging handle
+      const t = smooth((p - 0.78) / 0.08);
+      handVisible = true;
+      const targetX = isBolt ? 4.2 : gunModel.slide ? -2.2 : -2.6;
+      const targetY = isBolt ? 2.4 : gunModel.slide ? 3.8 : 4.2;
+      const targetZ = isBolt ? 3.5 : gunModel.slide ? -3.5 : (gunModel.chargingRestZ ?? 6.5);
+      handX = lerp(magRestX - 1.0, targetX, t);
+      handY = lerp(magRestY - 2.6, targetY, t);
+      handZ = lerp(magRestZ + 1.6, targetZ, t);
+      handRotX = lerp(0.25, -0.08, t);
+    } else {
+      // Gun is flat: pull bolt / slide / charging handle, then lower hand off-screen
+      const t = (p - 0.86) / 0.14;
+      const charge = Math.sin(t * Math.PI);
+      if (isBolt) {
+        reloadBoltP = t;
+        reloadRotZ += charge * 0.1;
+        handVisible = t < 0.9;
+        handX = 4.2 + charge * 1.2;
+        handY = 2.4 + charge * 1.4;
+        handZ = 3.5 + charge * 5.2;
       } else if (gunModel.slide) {
-        reloadSlideOffset = charge * 5.2;
-        reloadRotX += charge * 0.06;
-      } else {
-        reloadPosZ += charge * 2.2;
-        reloadRotZ -= charge * 0.12;
+        reloadSlideOffset = charge * 5.8;
+        reloadRotX += charge * 0.08;
+        reloadPosZ += charge * 1.4;
+        handVisible = t < 0.9;
+        handX = -2.2;
+        handY = 3.8;
+        handZ = -3.5 + charge * 5.8;
+      } else if (gunModel.chargingHandle) {
+        reloadChargeOffset = charge * 5.2;
+        reloadRotZ -= charge * 0.16;
+        reloadPosZ += charge * 1.8;
+        handVisible = t < 0.9;
+        handX = -2.6;
+        handY = 4.2;
+        handZ = (gunModel.chargingRestZ ?? 6.5) + charge * 5.2;
+      }
+      if (t > 0.72) {
+        const exit = smooth((t - 0.72) / 0.28);
+        handY -= exit * 18;
+        handX -= exit * 6;
       }
     }
   }
 
-  gunModel.group.position.set(20 + bobX + reloadPosX, -19 - deployDrop - bobY + reloadPosY, -32 + kick * 5.5 + reloadPosZ);
-  gunModel.group.rotation.x = kick * 0.08 - deployDrop * 0.03 + player.punchPitch * 0.4 + reloadRotX;
-  gunModel.group.rotation.y = -0.04 + player.punchYaw * 0.35 + reloadRotY;
-  gunModel.group.rotation.z = reloadRotZ;
+  const isKarambit = Boolean(gunModel.spinPivot);
+  const spinP = isKarambit ? weapon.deployProgress : 0;
+  const slashP = isKarambit ? Math.max(0, Math.min(1, shotKick)) : 0;
+  const slashWave = Math.sin(slashP * Math.PI);
+
+  if (isKarambit) {
+    // Crisp diagonal slash sweep on attack + close-in grip resting pose showing curved Sapphire silhouette
+    gunModel.group.position.set(
+      14 + bobX - slashWave * 15,
+      -21 - deployDrop * 0.45 - bobY - slashWave * 4.5,
+      -28 - slashWave * 4.0,
+    );
+    gunModel.group.rotation.x = 0.08 - deployDrop * 0.015 + player.punchPitch * 0.25 + slashWave * 0.34;
+    gunModel.group.rotation.y = 0.42 + player.punchYaw * 0.22 + slashWave * 0.9;
+    gunModel.group.rotation.z = -0.18 + slashWave * 0.65;
+    if (gunModel.spinPivot) {
+      // Smooth horizontal spin around the finger ring (Y axis) on deploy
+      gunModel.spinPivot.rotation.x = 0;
+      gunModel.spinPivot.rotation.y = Math.pow(spinP, 1.1) * Math.PI * 4.0;
+      gunModel.spinPivot.rotation.z = Math.sin(spinP * Math.PI) * 0.14;
+    }
+  } else {
+    gunModel.group.position.set(
+      20 + bobX + reloadPosX,
+      -19 - deployDrop - bobY + reloadPosY,
+      -32 + kickBackZ + reloadPosZ,
+    );
+    gunModel.group.rotation.x = kickRiseX - deployDrop * 0.032 + player.punchPitch * 0.38 + reloadRotX;
+    gunModel.group.rotation.y = -0.04 + player.punchYaw * 0.32 + reloadRotY;
+    gunModel.group.rotation.z = boltGunRoll + reloadRotZ;
+  }
+
+  if (gunModel.leftHand) {
+    gunModel.leftHand.visible = handVisible;
+    if (handVisible) {
+      gunModel.leftHand.position.set(handX, handY, handZ);
+      gunModel.leftHand.rotation.set(handRotX, handRotY, handRotZ);
+    }
+  }
+
+  // Muzzle flash star at exact barrel tip
+  if (gunModel.muzzleFlash) {
+    const showFlash = now < muzzleFlashUntil && !scoped;
+    gunModel.muzzleFlash.visible = showFlash;
+    if (showFlash) {
+      const fScale = (gunModel.suppressed ? 0.55 : 0.9) + Math.random() * 0.35;
+      gunModel.muzzleFlash.scale.setScalar(fScale);
+      gunModel.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
+    }
+  }
 
   if (gunModel.magazine && gunModel.magRestPos && gunModel.magRestRot) {
     gunModel.magazine.visible = magVisible;
     gunModel.magazine.position.set(
-      gunModel.magRestPos.x,
+      gunModel.magRestPos.x + magSideX,
       gunModel.magRestPos.y - magDrop,
-      gunModel.magRestPos.z,
+      gunModel.magRestPos.z + magForward,
     );
     gunModel.magazine.rotation.set(
       gunModel.magRestRot.x + magTiltX,
       gunModel.magRestRot.y,
-      gunModel.magRestRot.z,
+      gunModel.magRestRot.z + magRollZ,
     );
   }
   if (gunModel.slide && gunModel.slideRestZ !== undefined) {
-    const shotSlideOffset = weapon.fireKick * 5.2;
+    const shotSlideOffset = shotKick * 5.8;
     gunModel.slide.position.z = gunModel.slideRestZ + Math.max(reloadSlideOffset, shotSlideOffset);
   }
+  if (gunModel.hammer) {
+    const hammerCock = Math.max(shotKick, reloadSlideOffset / 5.8);
+    gunModel.hammer.rotation.x = hammerCock * 0.75;
+  }
+  if (gunModel.chargingHandle && gunModel.chargingRestZ !== undefined) {
+    const shotCharge = shotKick * 3.8;
+    gunModel.chargingHandle.position.z = gunModel.chargingRestZ + Math.max(reloadChargeOffset, shotCharge);
+  }
   if (gunModel.bolt) {
-    const totalBolt = Math.max(boltKick, reloadBoltKick);
-    gunModel.bolt.position.x = 4 + totalBolt * 4;
-    gunModel.bolt.rotation.z = Math.PI / 2 + totalBolt * 0.8;
+    const rBolt = reloadBoltP > 0 ? boltCycle(reloadBoltP) : { lift: 0, pull: 0 };
+    const lift = Math.max(activeBolt.lift, rBolt.lift);
+    const pull = Math.max(activeBolt.pull, rBolt.pull);
+    gunModel.bolt.rotation.z = lift * 0.95;
+    gunModel.bolt.position.z = 2.8 + pull * 5.4;
   }
 
   updateEffects(now, frameDt);

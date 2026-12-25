@@ -6,10 +6,19 @@ export interface TargetHitbox {
   part: HitboxName;
 }
 
+export interface TargetAnimRig {
+  torso: THREE.Group;
+  armLeft: THREE.Group;
+  armRight: THREE.Group;
+  legLeft: THREE.Group;
+  legRight: THREE.Group;
+}
+
 export interface TargetModel {
   group: THREE.Group;
   hitboxes: TargetHitbox[];
   helmet: THREE.Mesh;
+  anim: TargetAnimRig;
 }
 
 const skin = new THREE.MeshStandardMaterial({ color: 0xc59a72, roughness: 0.9 });
@@ -61,16 +70,25 @@ export const createTargetModel = (mode: TargetMode): TargetModel => {
     mode === 'battle' ? battleShirt :
     shirt;
 
-  const addVisible = (size: [number, number, number], position: [number, number, number], material: THREE.Material): THREE.Mesh => {
+  const torso = new THREE.Group();
+  group.add(torso);
+
+  const addVisible = (
+    parent: THREE.Object3D,
+    size: [number, number, number],
+    position: [number, number, number],
+    material: THREE.Material,
+  ): THREE.Mesh => {
     const mesh = new THREE.Mesh(boxGeometry(size), material);
     mesh.position.set(...position);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    group.add(mesh);
+    parent.add(mesh);
     return mesh;
   };
 
   const addHitbox = (
+    parent: THREE.Object3D,
     part: HitboxName,
     geometry: THREE.BufferGeometry,
     position: [number, number, number],
@@ -80,40 +98,57 @@ export const createTargetModel = (mode: TargetMode): TargetModel => {
     mesh.position.set(...position);
     mesh.scale.set(...scale);
     mesh.userData.hitbox = part;
-    group.add(mesh);
+    parent.add(mesh);
     hitboxes.push({ mesh, part });
   };
 
-  // Rounded CS2-style head silhouette + toggleable helmet cap
+  // Rounded CS2-style head silhouette + toggleable helmet cap (attached to torso)
   const headMesh = new THREE.Mesh(headGeo, skin);
   headMesh.position.set(0, 66, 0);
   headMesh.scale.set(0.95, 1.08, 1.0);
   headMesh.castShadow = true;
   headMesh.receiveShadow = true;
-  group.add(headMesh);
+  torso.add(headMesh);
 
   const helmet = new THREE.Mesh(helmetGeo, helmetMat);
   helmet.position.set(0, 66.5, 0);
   helmet.scale.set(1.0, 1.06, 1.05);
   helmet.castShadow = true;
-  group.add(helmet);
+  torso.add(helmet);
 
-  addVisible([28, 22, 16], [0, 50, 0], uniform);
-  addVisible([27, 10, 17.5], [0, 48, 0], vest);
-  addVisible([24, 12, 14], [0, 33, 0], uniform);
-  addVisible([8, 30, 10], [-18, 44, 0], uniform);
-  addVisible([8, 30, 10], [18, 44, 0], uniform);
-  addVisible([11, 32, 14], [-7.5, 16, 0], pants);
-  addVisible([11, 32, 14], [7.5, 16, 0], pants);
+  addVisible(torso, [28, 22, 16], [0, 50, 0], uniform);
+  addVisible(torso, [27, 10, 17.5], [0, 48, 0], vest);
+  addVisible(torso, [24, 12, 14], [0, 33, 0], uniform);
 
-  // Match visible head + helmet height (reaches y ≈ 73.8) so corner-peek headshots register accurately
-  addHitbox('head', headHitboxGeo, [0, 66.4, 0], [0.98, 1.07, 1.02]);
-  addHitbox('chest', boxGeometry([28, 22, 16]), [0, 50, 0]);
-  addHitbox('stomach', boxGeometry([24, 12, 14]), [0, 33, 0]);
-  addHitbox('armLeft', boxGeometry([8, 30, 10]), [-18, 44, 0]);
-  addHitbox('armRight', boxGeometry([8, 30, 10]), [18, 44, 0]);
-  addHitbox('legLeft', boxGeometry([11, 32, 14]), [-7.5, 16, 0]);
-  addHitbox('legRight', boxGeometry([11, 32, 14]), [7.5, 16, 0]);
+  addHitbox(torso, 'head', headHitboxGeo, [0, 66.4, 0], [0.98, 1.07, 1.02]);
+  addHitbox(torso, 'chest', boxGeometry([28, 22, 16]), [0, 50, 0]);
+  addHitbox(torso, 'stomach', boxGeometry([24, 12, 14]), [0, 33, 0]);
+
+  // Shoulder-pivoted arms (so visible mesh + hitbox swing together)
+  const armLeft = new THREE.Group();
+  armLeft.position.set(-18, 57, 0);
+  addVisible(armLeft, [8, 30, 10], [0, -13, 0], uniform);
+  addHitbox(armLeft, 'armLeft', boxGeometry([8, 30, 10]), [0, -13, 0]);
+  torso.add(armLeft);
+
+  const armRight = new THREE.Group();
+  armRight.position.set(18, 57, 0);
+  addVisible(armRight, [8, 30, 10], [0, -13, 0], uniform);
+  addHitbox(armRight, 'armRight', boxGeometry([8, 30, 10]), [0, -13, 0]);
+  torso.add(armRight);
+
+  // Hip-pivoted legs (so visible mesh + hitbox stride together)
+  const legLeft = new THREE.Group();
+  legLeft.position.set(-7.5, 32, 0);
+  addVisible(legLeft, [11, 32, 14], [0, -16, 0], pants);
+  addHitbox(legLeft, 'legLeft', boxGeometry([11, 32, 14]), [0, -16, 0]);
+  group.add(legLeft);
+
+  const legRight = new THREE.Group();
+  legRight.position.set(7.5, 32, 0);
+  addVisible(legRight, [11, 32, 14], [0, -16, 0], pants);
+  addHitbox(legRight, 'legRight', boxGeometry([11, 32, 14]), [0, -16, 0]);
+  group.add(legRight);
 
   if (mode === 'reaction' || mode === 'flick') {
     const ring = new THREE.Mesh(ringGeometry, mode === 'reaction' ? reactionRing : flickRing);
@@ -121,5 +156,5 @@ export const createTargetModel = (mode: TargetMode): TargetModel => {
     ring.position.y = 1;
     group.add(ring);
   }
-  return { group, hitboxes, helmet };
+  return { group, hitboxes, helmet, anim: { torso, armLeft, armRight, legLeft, legRight } };
 };
