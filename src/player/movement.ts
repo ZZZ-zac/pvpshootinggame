@@ -1,4 +1,5 @@
 import { CS2 } from '../config';
+import { DEFAULT_KEYBINDS, type Keybinds } from '../core/keybinds';
 
 export interface Collider {
   minX: number;
@@ -46,13 +47,13 @@ const canStandUp = (state: MotionState, colliders: Collider[]): boolean => {
   return true;
 };
 
-export const wishDirection = (keys: Set<string>, yaw: number): { x: number; y: number; z: number } => {
+export const wishDirection = (keys: Set<string>, yaw: number, keybinds: Keybinds = DEFAULT_KEYBINDS): { x: number; y: number; z: number } => {
   let forward = 0;
   let right = 0;
-  if (keys.has('KeyW')) forward += 1;
-  if (keys.has('KeyS')) forward -= 1;
-  if (keys.has('KeyD')) right += 1;
-  if (keys.has('KeyA')) right -= 1;
+  if (keybinds.forward && keys.has(keybinds.forward)) forward += 1;
+  if (keybinds.backward && keys.has(keybinds.backward)) forward -= 1;
+  if (keybinds.right && keys.has(keybinds.right)) right += 1;
+  if (keybinds.left && keys.has(keybinds.left)) right -= 1;
   const length = Math.hypot(forward, right) || 1;
   forward /= length;
   right /= length;
@@ -108,7 +109,8 @@ const moveWithCollisions = (state: MotionState, dx: number, dy: number, dz: numb
     p.x += dx;
     for (const box of colliders) {
       if (!horizontalOverlap(state, box) || !verticalOverlap(state, box, height)) continue;
-      if (wasGrounded && tryStepUp(state, box, startFeet, height, colliders)) continue;
+      if ((wasGrounded || box.slopeZ) && tryStepUp(state, box, startFeet, height, colliders)) continue;
+      if (box.slopeZ) continue;
       p.x = dx > 0 ? box.minX - CS2.playerHalfWidth : box.maxX + CS2.playerHalfWidth;
       state.velocity.x = 0;
     }
@@ -117,7 +119,8 @@ const moveWithCollisions = (state: MotionState, dx: number, dy: number, dz: numb
     p.z += dz;
     for (const box of colliders) {
       if (!horizontalOverlap(state, box) || !verticalOverlap(state, box, height)) continue;
-      if (wasGrounded && tryStepUp(state, box, startFeet, height, colliders)) continue;
+      if ((wasGrounded || box.slopeZ) && tryStepUp(state, box, startFeet, height, colliders)) continue;
+      if (box.slopeZ) continue;
       p.z = dz > 0 ? box.minZ - CS2.playerHalfWidth : box.maxZ + CS2.playerHalfWidth;
       state.velocity.z = 0;
     }
@@ -130,11 +133,12 @@ const moveWithCollisions = (state: MotionState, dx: number, dy: number, dz: numb
     const feet = p.y - state.eyeHeight;
     const head = feet + height;
     const snapDown = box.slopeZ && wasGrounded && dy <= 0 && feet > top && feet - top <= CS2.stepHeight;
-    if ((dy <= 0 && feet <= top && head > box.minY) || snapDown) {
+    const onSlopeTop = !box.slopeZ || startFeet >= top - CS2.stepHeight;
+    if ((dy <= 0 && feet <= top && head > box.minY && onSlopeTop) || snapDown) {
       p.y = top + state.eyeHeight;
       state.velocity.y = 0;
       state.grounded = true;
-    } else if (dy > 0 && head >= box.minY && feet < box.minY) {
+    } else if (dy > 0 && head >= box.minY && feet < box.minY && !box.slopeZ) {
       p.y = box.minY - height + state.eyeHeight;
       state.velocity.y = 0;
     }
@@ -146,9 +150,13 @@ const moveWithCollisions = (state: MotionState, dx: number, dy: number, dz: numb
   }
 };
 
-export const stepMovement = (state: MotionState, keys: Set<string>, yaw: number, dt: number, colliders: Collider[], maxSpeed: number): void => {
-  const wantsCrouch = keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('KeyC');
-  state.walking = keys.has('ShiftLeft') || keys.has('ShiftRight');
+export const stepMovement = (state: MotionState, keys: Set<string>, yaw: number, dt: number, colliders: Collider[], maxSpeed: number, keybinds: Keybinds = DEFAULT_KEYBINDS): void => {
+  const wantsCrouch =
+    (keybinds.crouch && keys.has(keybinds.crouch)) ||
+    (keybinds.crouch === 'ControlLeft' && (keys.has('ControlRight') || keys.has('KeyC')));
+  state.walking =
+    Boolean(keybinds.walk && keys.has(keybinds.walk)) ||
+    (keybinds.walk === 'ShiftLeft' && keys.has('ShiftRight'));
 
   if (wantsCrouch) {
     state.crouching = true;
@@ -166,7 +174,7 @@ export const stepMovement = (state: MotionState, keys: Set<string>, yaw: number,
   if (state.crouching) effectiveMaxSpeed *= CS2.crouchSpeedMultiplier;
   else if (state.walking) effectiveMaxSpeed *= CS2.walkSpeedMultiplier;
 
-  const direction = wishDirection(keys, yaw);
+  const direction = wishDirection(keys, yaw, keybinds);
   if (state.grounded) {
     applyFriction(state, dt);
     accelerate(state, direction, effectiveMaxSpeed, CS2.groundAccelerate, dt);

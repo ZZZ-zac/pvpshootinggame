@@ -95,6 +95,7 @@
             <button id="pvp-host" class="secondary" type="button">建立房間</button>
             <button id="pvp-join" class="secondary" type="button">加入房間</button>
             <button id="pvp-leave" class="secondary hidden" type="button">離開房間</button>
+            <button id="suicide-button" class="secondary" type="button">自殺（重開回合／回起點）</button>
           </div>
           <p id="pvp-status" class="hint">離線模式：建立房間後將 6 碼代碼傳給朋友即可跨網路對戰。</p>
         </section>
@@ -146,6 +147,12 @@
           <label class="range-only">數量<input id="count-battle" type="range" min="1" max="14" step="1" value="14" /></label>
           <label>移動速度 <output id="speed-value">100 u/s</output><input id="panel-speed" type="range" min="30" max="220" step="5" value="100" /></label>
           <label>橫移幅度 <output id="range-value">160 u</output><input id="panel-range" type="range" min="40" max="280" step="10" value="160" /></label>
+        </section>
+        <section>
+          <h3>自訂按鍵（點擊後按新鍵）</h3>
+          <div id="keybind-list" class="keybind-grid"></div>
+          <button id="reset-keybinds" class="secondary" type="button" style="margin-top:10px">恢復預設按鍵</button>
+          <p class="hint">設定會自動儲存在瀏覽器。例如可將「蹲下」改為 G（原本的衝突按鍵會自動清空）。</p>
         </section>
         <section>
           <h3>訓練規則</h3>

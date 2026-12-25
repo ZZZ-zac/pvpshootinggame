@@ -1,3 +1,5 @@
+import { DEFAULT_KEYBINDS, type Keybinds } from './keybinds';
+
 export type InputEvent =
   | { type: 'look'; time: number; dx: number; dy: number }
   | { type: 'key'; time: number; code: string; down: boolean }
@@ -17,11 +19,14 @@ type CoalescedMouseEvent = MouseEvent & { getCoalescedEvents?: () => MouseEvent[
 export class InputManager {
   private queue: InputEvent[] = [];
   private locked = false;
+  private rebinding = false;
+  private keybinds: Keybinds = { ...DEFAULT_KEYBINDS };
   onError?: (message: string) => void;
   private readonly canvas: HTMLCanvasElement;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, keybinds?: Keybinds) {
     this.canvas = canvas;
+    if (keybinds) this.keybinds = { ...keybinds };
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('mousedown', this.onMouseDown);
@@ -34,6 +39,14 @@ export class InputManager {
 
   get isLocked(): boolean {
     return this.locked;
+  }
+
+  setKeybinds(keybinds: Keybinds): void {
+    this.keybinds = { ...keybinds };
+  }
+
+  setRebinding(active: boolean): void {
+    this.rebinding = active;
   }
 
   requestLock(): void {
@@ -84,26 +97,27 @@ export class InputManager {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (event.repeat) return;
+    if (event.repeat || this.rebinding) return;
     if (event.code === 'Tab') {
       event.preventDefault();
       this.queue.push({ type: 'panel', time: event.timeStamp });
       return;
     }
     if (!this.locked) return;
+    const kb = this.keybinds;
     this.queue.push({ type: 'key', time: event.timeStamp, code: event.code, down: true });
-    if (event.code === 'Space') event.preventDefault();
-    if (event.code === 'KeyR') this.queue.push({ type: 'reload', time: event.timeStamp });
-    if (event.code === 'KeyF') this.queue.push({ type: 'resetStats', time: event.timeStamp });
-    if (event.code === 'KeyM') this.queue.push({ type: 'mute', time: event.timeStamp });
-    if (event.code === 'KeyQ') this.queue.push({ type: 'weapon', time: event.timeStamp });
-    if (event.code === 'KeyG') this.queue.push({ type: 'bay', time: event.timeStamp });
-    if (/^Digit[1-9]$/.test(event.code)) this.queue.push({ type: 'mode', time: event.timeStamp, index: Number(event.code.slice(-1)) - 1 });
-    if (event.code === 'Digit0') this.queue.push({ type: 'mode', time: event.timeStamp, index: 9 });
+    if (event.code === 'Space' || event.code === kb.jump) event.preventDefault();
+    if (kb.reload && event.code === kb.reload) this.queue.push({ type: 'reload', time: event.timeStamp });
+    else if (kb.resetStats && event.code === kb.resetStats) this.queue.push({ type: 'resetStats', time: event.timeStamp });
+    else if (kb.mute && event.code === kb.mute) this.queue.push({ type: 'mute', time: event.timeStamp });
+    else if (kb.weapon && event.code === kb.weapon) this.queue.push({ type: 'weapon', time: event.timeStamp });
+    else if (kb.bay && event.code === kb.bay) this.queue.push({ type: 'bay', time: event.timeStamp });
+    else if (/^Digit[1-9]$/.test(event.code)) this.queue.push({ type: 'mode', time: event.timeStamp, index: Number(event.code.slice(-1)) - 1 });
+    else if (event.code === 'Digit0') this.queue.push({ type: 'mode', time: event.timeStamp, index: 9 });
   };
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
-    if (!this.locked) return;
+    if (!this.locked || this.rebinding) return;
     this.queue.push({ type: 'key', time: event.timeStamp, code: event.code, down: false });
   };
 

@@ -16,6 +16,7 @@ import {
 } from './config';
 import { FixedClock, nowMs } from './core/clock';
 import { InputManager, type InputEvent } from './core/input';
+import { loadKeybinds, saveKeybinds, type Keybinds } from './core/keybinds';
 import { Player } from './player/player';
 import { Weapon } from './player/weapon';
 import { buildGunModel, type GunModel } from './player/viewmodel';
@@ -41,11 +42,13 @@ app.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const { colliders, coverMeshes } = createArena(scene);
 renderer.shadowMap.needsUpdate = true;
+let keybinds: Keybinds = loadKeybinds();
 const player = new Player(window.innerWidth / window.innerHeight, colliders);
+player.setKeybinds(keybinds);
 const weapons = Object.fromEntries(WEAPON_ORDER.map((id) => [id, new Weapon(WEAPONS[id])])) as Record<WeaponId, Weapon>;
 let weapon = weapons.awp;
 let fireHeld = false;
-const input = new InputManager(renderer.domElement);
+const input = new InputManager(renderer.domElement, keybinds);
 const clock = new FixedClock(CS2.tickRate);
 const spawner = new TargetSpawner(scene);
 const audio = new TrainingAudio();
@@ -202,7 +205,30 @@ const ui = new TrainingUI({
   onPvpHost: (name) => pvp.hostRoom(name),
   onPvpJoin: (code, name) => pvp.joinRoom(code, name),
   onPvpLeave: () => pvp.leave(),
+  onSuicide: () => {
+    fireHeld = false;
+    if (pvp.connected) {
+      if (!pvp.localAlive) return;
+      pvp.notifyLocalDeath(true);
+      ui.toast('你已自殺，等待本回合結束…');
+    } else {
+      const bay = BAYS.find((b) => b.id === currentBay) ?? BAYS[0];
+      player.teleport(bay.x, bay.y, bay.z, bay.yaw);
+      ui.toast(`已重生回：${bay.label}`);
+    }
+  },
+  onKeybindsChange: (binds) => {
+    keybinds = { ...binds };
+    saveKeybinds(keybinds);
+    player.setKeybinds(keybinds);
+    input.setKeybinds(keybinds);
+  },
+  onRebinding: (active) => {
+    input.setRebinding(active);
+    player.clearKeys();
+  },
 });
+ui.setKeybinds(keybinds);
 
 const pvp = new PvPNetwork(scene, {
   onStatus: (mode, text, roomCode) => ui.setPvpStatus(mode, text, roomCode),
@@ -442,7 +468,7 @@ const handleEvent = (event: InputEvent): void => {
       player.look(event.dx, event.dy, weapon.visualScoped, weapon.zoomFov, settings);
       break;
     case 'key':
-      if (event.code === 'Space' && event.down) player.tryJump();
+      if (keybinds.jump && event.code === keybinds.jump && event.down) player.tryJump();
       else player.setKey(event.code, event.down);
       break;
     case 'scope':

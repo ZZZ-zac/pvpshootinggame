@@ -596,10 +596,21 @@ export class PvPNetwork {
     }
   }
 
-  notifyLocalDeath(): void {
+  notifyLocalDeath(broadcastSelfKill = false): void {
     this.localAlive = false;
     this.localHp = 0;
     this.pvpDeaths++;
+    if (broadcastSelfKill && this.connected && this.localId) {
+      this.broadcast({
+        type: 'hit',
+        fromId: this.localId,
+        fromName: this.localName,
+        toId: this.localId,
+        damage: 100,
+        part: 'chest',
+        killed: true,
+      });
+    }
     if (this.mode === 'host') this.checkRoundEnd();
   }
 

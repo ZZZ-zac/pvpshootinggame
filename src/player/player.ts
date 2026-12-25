@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CS2, type RecoilTable } from '../config';
 import { clamp, degreesToRadians } from '../core/clock';
+import { DEFAULT_KEYBINDS, type Keybinds } from '../core/keybinds';
 import { jump, stepMovement, type Collider, type MotionState } from './movement';
 
 const PITCH_LIMIT = Math.PI / 2 - 0.001;
@@ -27,12 +28,17 @@ export class Player implements MotionState {
   readonly camera: THREE.PerspectiveCamera;
   private previousPosition = this.position.clone();
   private colliders: Collider[];
+  private keybinds: Keybinds = { ...DEFAULT_KEYBINDS };
 
   constructor(aspect: number, colliders: Collider[]) {
     this.camera = new THREE.PerspectiveCamera(73.74, aspect, 0.1, 8000);
     this.camera.rotation.order = 'YXZ';
     this.colliders = colliders;
     this.syncCamera();
+  }
+
+  setKeybinds(keybinds: Keybinds): void {
+    this.keybinds = { ...keybinds };
   }
 
   setKey(code: string, down: boolean): void {
@@ -117,7 +123,7 @@ export class Player implements MotionState {
 
   advance(dt: number): void {
     this.previousPosition.copy(this.position);
-    stepMovement(this, this.keys, this.yaw, dt, this.colliders, this.maxSpeed);
+    stepMovement(this, this.keys, this.yaw, dt, this.colliders, this.maxSpeed, this.keybinds);
     this.timeSinceShot += dt;
     // Only decay recoil after the trigger is released (past one shot cycle + small margin)
     if (this.timeSinceShot >= SPRAY_HOLD_TIME) {

@@ -9,6 +9,13 @@ import {
   type WeaponId,
 } from '../config';
 import type { WeaponPhase } from '../player/weapon';
+import {
+  DEFAULT_KEYBINDS,
+  KEYBIND_LIST,
+  formatKeyCode,
+  type KeybindAction,
+  type Keybinds,
+} from '../core/keybinds';
 
 interface UICallbacks {
   onStart: (settings: GameSettings) => void;
@@ -22,6 +29,9 @@ interface UICallbacks {
   onPvpHost: (name: string) => void;
   onPvpJoin: (code: string, name: string) => void;
   onPvpLeave: () => void;
+  onSuicide: () => void;
+  onKeybindsChange: (binds: Keybinds) => void;
+  onRebinding: (active: boolean) => void;
 }
 
 const elCache = new Map<string, HTMLElement>();
@@ -52,6 +62,8 @@ export class TrainingUI {
   private hitTimer = 0;
   private missTimer = 0;
   private toastTimer = 0;
+  private keybinds: Keybinds = { ...DEFAULT_KEYBINDS };
+  private listeningAction: KeybindAction | null = null;
   private readonly modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-mode]'));
   private readonly bayButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-bay]'));
 
@@ -131,10 +143,84 @@ export class TrainingUI {
     const pvpHost = document.getElementById('pvp-host');
     const pvpJoin = document.getElementById('pvp-join');
     const pvpLeave = document.getElementById('pvp-leave');
+    const suicideBtn = document.getElementById('suicide-button');
     pvpHost?.addEventListener('click', () => this.callbacks.onPvpHost(input('pvp-name').value));
     pvpJoin?.addEventListener('click', () => this.callbacks.onPvpJoin(input('pvp-code').value, input('pvp-name').value));
     pvpLeave?.addEventListener('click', () => this.callbacks.onPvpLeave());
+    suicideBtn?.addEventListener('click', () => this.callbacks.onSuicide());
+    document.getElementById('reset-keybinds')?.addEventListener('click', () => {
+      this.stopListening();
+      this.keybinds = { ...DEFAULT_KEYBINDS };
+      this.renderKeybinds();
+      this.callbacks.onKeybindsChange(this.keybinds);
+      this.toast('已恢復預設按鍵');
+    });
+    window.addEventListener('keydown', this.handleRebindKey, true);
+    this.renderKeybinds();
   }
+
+  setKeybinds(binds: Keybinds): void {
+    this.keybinds = { ...binds };
+    this.renderKeybinds();
+  }
+
+  private renderKeybinds(): void {
+    const container = document.getElementById('keybind-list');
+    if (!container) return;
+    container.innerHTML = '';
+    for (const { action, label } of KEYBIND_LIST) {
+      const row = document.createElement('div');
+      row.className = 'keybind-row';
+      const span = document.createElement('span');
+      span.textContent = label;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `keybind-btn${this.listeningAction === action ? ' listening' : ''}`;
+      btn.textContent = this.listeningAction === action ? '按新鍵…' : formatKeyCode(this.keybinds[action]);
+      btn.addEventListener('click', () => {
+        if (this.listeningAction === action) {
+          this.stopListening();
+          return;
+        }
+        this.listeningAction = action;
+        this.callbacks.onRebinding(true);
+        this.renderKeybinds();
+      });
+      row.append(span, btn);
+      container.appendChild(row);
+    }
+  }
+
+  private stopListening(): void {
+    if (this.listeningAction === null) return;
+    this.listeningAction = null;
+    this.callbacks.onRebinding(false);
+    this.renderKeybinds();
+  }
+
+  private readonly handleRebindKey = (event: KeyboardEvent): void => {
+    if (this.listeningAction === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const action = this.listeningAction;
+    if (event.code === 'Escape' || event.code === 'Tab') {
+      this.stopListening();
+      return;
+    }
+    const label = KEYBIND_LIST.find((k) => k.action === action)?.label ?? action;
+    // Clear any conflicting action that previously used this key
+    for (const item of KEYBIND_LIST) {
+      if (item.action !== action && this.keybinds[item.action] === event.code) {
+        this.keybinds[item.action] = '';
+      }
+    }
+    this.keybinds[action] = event.code;
+    this.listeningAction = null;
+    this.callbacks.onRebinding(false);
+    this.renderKeybinds();
+    this.callbacks.onKeybindsChange({ ...this.keybinds });
+    this.toast(`已將「${label}」設為 ${formatKeyCode(event.code)}`);
+  };
 
   get isPanelOpen(): boolean {
     return this.panelOpen;
