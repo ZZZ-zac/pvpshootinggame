@@ -132,8 +132,8 @@ export interface PvPCallbacks {
 
 const PEER_PREFIX = 'cs2lab-';
 const skinMat = new THREE.MeshStandardMaterial({ color: 0xc89e76, roughness: 0.9 });
-const blueShirtMat = new THREE.MeshStandardMaterial({ color: 0x2f6ec4, roughness: 0.78, emissive: 0x0a1e3a, emissiveIntensity: 0.25 });
-const goldShirtMat = new THREE.MeshStandardMaterial({ color: 0xd48e2a, roughness: 0.78, emissive: 0x3b2408, emissiveIntensity: 0.25 });
+const blueShirtMat = new THREE.MeshStandardMaterial({ color: 0x2f7be0, roughness: 0.72, emissive: 0x163d73, emissiveIntensity: 0.45 });
+const goldShirtMat = new THREE.MeshStandardMaterial({ color: 0xe69a28, roughness: 0.72, emissive: 0x5c3808, emissiveIntensity: 0.45 });
 const vestMat = new THREE.MeshStandardMaterial({ color: 0x1a2024, roughness: 0.78 });
 const pantsMat = new THREE.MeshStandardMaterial({ color: 0x23292e, roughness: 0.92 });
 const helmetMat = new THREE.MeshStandardMaterial({ color: 0x1c2530, roughness: 0.62, metalness: 0.35 });
@@ -289,7 +289,7 @@ export class PvPNetwork {
 
     peer.on('open', (id) => {
       this.localId = id;
-      const conn = peer.connect(PEER_PREFIX + clean, { reliable: false });
+      const conn = peer.connect(PEER_PREFIX + clean, { reliable: true });
       this.registerConnection(conn, false);
     });
 
@@ -316,6 +316,7 @@ export class PvPNetwork {
   private registerConnection(conn: PeerConnection, isHost: boolean): void {
     conn.on('open', () => {
       this.connections.set(conn.peer, conn);
+      this.lastSendAt = 0;
       if (isHost) {
         const assigned = this.pickTeamAndSlot();
         this.assignments.set(conn.peer, assigned);
@@ -674,12 +675,18 @@ export class PvPNetwork {
     labelCanvas.height = 68;
     drawNameplate(labelCanvas, name, 100, team);
     const labelTex = new THREE.CanvasTexture(labelCanvas);
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false }));
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false, fog: false }),
+    );
     sprite.scale.set(52, 14, 1);
     sprite.position.set(0, 88, 0);
+    sprite.renderOrder = 999;
+    sprite.frustumCulled = false;
     group.add(sprite);
 
     const spawn = getTeamSpawn(team, 0);
+    group.position.set(spawn.x, 0, spawn.z);
+    group.rotation.y = spawn.yaw;
     this.scene.add(group);
     const avatar: RemoteAvatar = {
       id,
@@ -705,6 +712,7 @@ export class PvPNetwork {
   }
 
   private updateAvatarState(s: PvPPlayerState): void {
+    const isNew = !this.avatars.has(s.id);
     const avatar = this.avatars.get(s.id) ?? this.createAvatar(s.id, s.name, s.team);
     avatar.name = s.name;
     if (avatar.team !== s.team) {
@@ -715,6 +723,12 @@ export class PvPNetwork {
     const eyeOffset = s.crouch ? 46 : 64;
     avatar.targetPos.set(s.x, s.y - eyeOffset, s.z);
     avatar.targetYaw = s.yaw;
+    // Snap immediately on first packet or large teleports (round respawn / bay switch)
+    if (isNew || avatar.group.position.distanceToSquared(avatar.targetPos) > 350 * 350) {
+      avatar.group.position.copy(avatar.targetPos);
+      avatar.group.rotation.y = s.yaw;
+    }
+    if (avatar.alive && !s.alive) avatar.deathAt = performance.now();
     avatar.hp = s.hp;
     avatar.alive = s.alive;
     avatar.crouch = s.crouch;
