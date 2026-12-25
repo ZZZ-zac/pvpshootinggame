@@ -291,6 +291,15 @@ export class TrainingUI {
     if (roomCode && codeInput && mode === 'host') codeInput.value = roomCode;
   }
 
+  setPvpScoreboard(scores: { blue: number; gold: number }, round: number, visible: boolean): void {
+    const board = document.getElementById('pvp-scoreboard');
+    if (board) board.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    setText('score-blue', String(scores.blue));
+    setText('score-gold', String(scores.gold));
+    setText('pvp-round', `R${round}`);
+  }
+
   toast(message: string): void {
     const toast = element('toast');
     toast.textContent = message;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { HitboxName, WeaponId } from '../config';
+import { TEAM_SPAWNS, type HitboxName, type WeaponId } from '../config';
 
 // Minimal PeerJS global typings (loaded from CDN in index.html so zero npm install is needed)
 interface PeerConnection {
@@ -31,10 +31,17 @@ declare global {
 }
 
 export type PvPMode = 'offline' | 'connecting' | 'host' | 'client';
+export type PvPTeam = 'blue' | 'gold';
+
+export interface PvPSpawnSlot {
+  team: PvPTeam;
+  slot: number;
+}
 
 export interface PvPPlayerState {
   id: string;
   name: string;
+  team: PvPTeam;
   x: number;
   y: number;
   z: number;
@@ -68,16 +75,36 @@ export interface PvPHitMsg {
   killed: boolean;
 }
 
+export interface PvPRoundEndMsg {
+  type: 'roundEnd';
+  winner: PvPTeam;
+  scores: { blue: number; gold: number };
+  round: number;
+  delayMs: number;
+}
+
+export interface PvPRoundStartMsg {
+  type: 'roundStart';
+  round: number;
+  scores: { blue: number; gold: number };
+  assignments: Record<string, PvPSpawnSlot>;
+}
+
 type PvPMessage =
   | { type: 'state'; state: PvPPlayerState }
   | { type: 'leave'; id: string }
+  | { type: 'assign'; team: PvPTeam; slot: number; scores: { blue: number; gold: number }; round: number }
+  | PvPRoundEndMsg
+  | PvPRoundStartMsg
   | PvPShotMsg
   | PvPHitMsg;
 
 export interface RemoteAvatar {
   id: string;
   name: string;
+  team: PvPTeam;
   group: THREE.Group;
+  shirtMeshes: THREE.Mesh[];
   hitboxes: THREE.Mesh[];
   targetPos: THREE.Vector3;
   targetYaw: number;
@@ -89,19 +116,24 @@ export interface RemoteAvatar {
   labelTex: THREE.CanvasTexture;
   lastHpDrawn: number;
   lastNameDrawn: string;
+  lastTeamDrawn: PvPTeam;
 }
 
 export interface PvPCallbacks {
   onStatus: (mode: PvPMode, text: string, roomCode: string, peerCount: number) => void;
   onRemoteShot: (msg: PvPShotMsg) => void;
   onLocalHit: (msg: PvPHitMsg) => void;
-  onPeerJoined: (isHost: boolean, name: string) => void;
+  onAssign: (team: PvPTeam, slot: number, scores: { blue: number; gold: number }, round: number) => void;
+  onRoundEnd: (msg: PvPRoundEndMsg) => void;
+  onRoundStart: (msg: PvPRoundStartMsg, mySlot: PvPSpawnSlot) => void;
+  onScoreUpdate: (scores: { blue: number; gold: number }, round: number, visible: boolean) => void;
   onPeerLeft: (name: string) => void;
 }
 
 const PEER_PREFIX = 'cs2lab-';
 const skinMat = new THREE.MeshStandardMaterial({ color: 0xc89e76, roughness: 0.9 });
-const enemyShirtMat = new THREE.MeshStandardMaterial({ color: 0x2f6ec4, roughness: 0.78, emissive: 0x0a1e3a, emissiveIntensity: 0.25 });
+const blueShirtMat = new THREE.MeshStandardMaterial({ color: 0x2f6ec4, roughness: 0.78, emissive: 0x0a1e3a, emissiveIntensity: 0.25 });
+const goldShirtMat = new THREE.MeshStandardMaterial({ color: 0xd48e2a, roughness: 0.78, emissive: 0x3b2408, emissiveIntensity: 0.25 });
 const vestMat = new THREE.MeshStandardMaterial({ color: 0x1a2024, roughness: 0.78 });
 const pantsMat = new THREE.MeshStandardMaterial({ color: 0x23292e, roughness: 0.92 });
 const helmetMat = new THREE.MeshStandardMaterial({ color: 0x1c2530, roughness: 0.62, metalness: 0.35 });
@@ -115,21 +147,23 @@ const generateCode = (): string => {
   return out;
 };
 
-const drawNameplate = (canvas: HTMLCanvasElement, name: string, hp: number): void => {
+const drawNameplate = (canvas: HTMLCanvasElement, name: string, hp: number, team: PvPTeam): void => {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = 'rgba(15, 20, 24, 0.82)';
+  ctx.fillStyle = 'rgba(15, 20, 24, 0.84)';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = team === 'blue' ? '#5ea6ff' : '#f2c15a';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
   ctx.fillStyle = '#f2f5f7';
   ctx.font = '700 26px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(name.slice(0, 14), canvas.width / 2, 22);
-  // HP bar background
+  ctx.fillText(name.slice(0, 14), canvas.width / 2, 23);
   const barX = 16;
-  const barY = 44;
+  const barY = 45;
   const barW = canvas.width - 32;
-  const barH = 12;
+  const barH = 11;
   ctx.fillStyle = '#2a3036';
   ctx.fillRect(barX, barY, barW, barH);
   const ratio = Math.max(0, Math.min(1, hp / 100));
@@ -137,20 +171,32 @@ const drawNameplate = (canvas: HTMLCanvasElement, name: string, hp: number): voi
   ctx.fillRect(barX, barY, barW * ratio, barH);
 };
 
+export const getTeamSpawn = (team: PvPTeam, slot: number): { x: number; y: number; z: number; yaw: number } => {
+  const list = TEAM_SPAWNS[team];
+  return list[Math.abs(slot) % list.length];
+};
+
 export class PvPNetwork {
   mode: PvPMode = 'offline';
   localId = '';
   localName = 'Player';
+  localTeam: PvPTeam = 'blue';
+  localSlot = 0;
   roomCode = '';
   localHp = 100;
   localAlive = true;
   pvpKills = 0;
   pvpDeaths = 0;
+  scores = { blue: 0, gold: 0 };
+  round = 1;
+  roundLocked = false;
 
   private peer: PeerInstance | null = null;
   private connections = new Map<string, PeerConnection>();
   private avatars = new Map<string, RemoteAvatar>();
+  private assignments = new Map<string, PvPSpawnSlot>();
   private lastSendAt = 0;
+  private roundResetTimer: number | null = null;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -178,6 +224,9 @@ export class PvPNetwork {
     this.localName = (name || 'Host').trim().slice(0, 14);
     this.roomCode = generateCode();
     this.mode = 'connecting';
+    this.scores = { blue: 0, gold: 0 };
+    this.round = 1;
+    this.roundLocked = false;
     this.callbacks.onStatus('connecting', `建立房間 ${this.roomCode} 中…`, this.roomCode, 0);
 
     const peer = new PeerCtor(PEER_PREFIX + this.roomCode, {
@@ -194,14 +243,17 @@ export class PvPNetwork {
     peer.on('open', (id) => {
       this.localId = id;
       this.mode = 'host';
+      this.localTeam = 'blue';
+      this.localSlot = 0;
       this.localHp = 100;
       this.localAlive = true;
-      this.callbacks.onStatus('host', `房主已就緒！分享代碼：${this.roomCode}`, this.roomCode, 0);
+      this.assignments.set(id, { team: 'blue', slot: 0 });
+      this.callbacks.onStatus('host', `房主（藍隊）· 分享代碼：${this.roomCode}`, this.roomCode, 0);
+      this.callbacks.onScoreUpdate(this.scores, this.round, true);
+      this.callbacks.onAssign('blue', 0, this.scores, this.round);
     });
 
-    peer.on('connection', (conn) => {
-      this.registerConnection(conn, true);
-    });
+    peer.on('connection', (conn) => this.registerConnection(conn, true));
 
     peer.on('error', (err) => {
       const msg = err instanceof Error ? err.message : String((err as { type?: string })?.type ?? err);
@@ -248,27 +300,54 @@ export class PvPNetwork {
     });
   }
 
+  private pickTeamAndSlot(): PvPSpawnSlot {
+    let blueCount = 0;
+    let goldCount = 0;
+    for (const a of this.assignments.values()) {
+      if (a.team === 'blue') blueCount++;
+      else goldCount++;
+    }
+    // Auto-balance so 1v1 is Blue vs Gold, 2v2 is 2 Blue vs 2 Gold, etc.
+    const team: PvPTeam = goldCount <= blueCount ? 'gold' : 'blue';
+    const slot = team === 'blue' ? blueCount : goldCount;
+    return { team, slot };
+  }
+
   private registerConnection(conn: PeerConnection, isHost: boolean): void {
     conn.on('open', () => {
       this.connections.set(conn.peer, conn);
-      if (!isHost) {
+      if (isHost) {
+        const assigned = this.pickTeamAndSlot();
+        this.assignments.set(conn.peer, assigned);
+        conn.send({
+          type: 'assign',
+          team: assigned.team,
+          slot: assigned.slot,
+          scores: this.scores,
+          round: this.round,
+        });
+        this.callbacks.onStatus(
+          'host',
+          `房主（藍隊）· 代碼 ${this.roomCode}（${this.connections.size + 1} 名玩家）`,
+          this.roomCode,
+          this.connections.size,
+        );
+        // When the first opponent joins, kick off Round 1 with everyone at spawn
+        if (this.hasBothTeams() && this.connections.size === 1) {
+          this.startRoundNow();
+        }
+      } else {
         this.mode = 'client';
         this.localHp = 100;
         this.localAlive = true;
+        this.callbacks.onStatus('client', `已加入房間 ${this.roomCode}`, this.roomCode, this.connections.size);
+        this.callbacks.onScoreUpdate(this.scores, this.round, true);
       }
-      this.callbacks.onStatus(
-        this.mode,
-        isHost ? `房主 · 代碼 ${this.roomCode}（${this.connections.size} 名玩家）` : `已加入房間 ${this.roomCode}`,
-        this.roomCode,
-        this.connections.size,
-      );
-      this.callbacks.onPeerJoined(isHost, conn.peer);
     });
 
     conn.on('data', (raw) => {
       const msg = raw as PvPMessage;
       if (!msg || typeof msg !== 'object') return;
-      // Host relays messages to other connected peers (multi-player star topology)
       if (this.mode === 'host') {
         for (const [id, other] of this.connections) {
           if (id !== conn.peer && other.open) other.send(msg);
@@ -279,6 +358,7 @@ export class PvPNetwork {
 
     const handleClose = (): void => {
       this.connections.delete(conn.peer);
+      this.assignments.delete(conn.peer);
       const avatar = this.avatars.get(conn.peer);
       const name = avatar?.name ?? '玩家';
       this.removeAvatar(conn.peer);
@@ -286,7 +366,12 @@ export class PvPNetwork {
         this.callbacks.onStatus('offline', '房主已關閉房間', '', 0);
         this.leave(true);
       } else if (this.mode === 'host') {
-        this.callbacks.onStatus('host', `房主 · 代碼 ${this.roomCode}（${this.connections.size} 名玩家）`, this.roomCode, this.connections.size);
+        this.callbacks.onStatus(
+          'host',
+          `房主（藍隊）· 代碼 ${this.roomCode}（${this.connections.size + 1} 名玩家）`,
+          this.roomCode,
+          this.connections.size,
+        );
         this.callbacks.onPeerLeft(name);
       }
     };
@@ -294,12 +379,121 @@ export class PvPNetwork {
     conn.on('error', handleClose);
   }
 
+  private hasBothTeams(): boolean {
+    let hasBlue = false;
+    let hasGold = false;
+    for (const a of this.assignments.values()) {
+      if (a.team === 'blue') hasBlue = true;
+      else hasGold = true;
+    }
+    return hasBlue && hasGold;
+  }
+
+  private checkRoundEnd(): void {
+    if (this.mode !== 'host' || this.roundLocked || !this.hasBothTeams()) return;
+    let blueAlive = 0;
+    let goldAlive = 0;
+
+    // Host
+    if (this.localTeam === 'blue' && this.localAlive) blueAlive++;
+    if (this.localTeam === 'gold' && this.localAlive) goldAlive++;
+
+    // Connected peers
+    for (const [id, assign] of this.assignments) {
+      if (id === this.localId) continue;
+      const avatar = this.avatars.get(id);
+      if (!avatar || avatar.alive) {
+        if (assign.team === 'blue') blueAlive++;
+        else goldAlive++;
+      }
+    }
+
+    if (blueAlive > 0 && goldAlive > 0) return;
+
+    const winner: PvPTeam = blueAlive > 0 ? 'blue' : 'gold';
+    this.scores[winner]++;
+    this.round++;
+    this.roundLocked = true;
+
+    const endMsg: PvPRoundEndMsg = {
+      type: 'roundEnd',
+      winner,
+      scores: { ...this.scores },
+      round: this.round,
+      delayMs: 2500,
+    };
+    this.broadcast(endMsg);
+    this.callbacks.onScoreUpdate(this.scores, this.round, true);
+    this.callbacks.onRoundEnd(endMsg);
+
+    if (this.roundResetTimer !== null) window.clearTimeout(this.roundResetTimer);
+    this.roundResetTimer = window.setTimeout(() => {
+      this.roundResetTimer = null;
+      if (this.mode === 'host') this.startRoundNow();
+    }, 2500);
+  }
+
+  private startRoundNow(): void {
+    const assignmentsObj: Record<string, PvPSpawnSlot> = {};
+    for (const [id, slot] of this.assignments) assignmentsObj[id] = slot;
+    this.roundLocked = false;
+    this.localHp = 100;
+    this.localAlive = true;
+    for (const avatar of this.avatars.values()) {
+      avatar.hp = 100;
+      avatar.alive = true;
+    }
+    const startMsg: PvPRoundStartMsg = {
+      type: 'roundStart',
+      round: this.round,
+      scores: { ...this.scores },
+      assignments: assignmentsObj,
+    };
+    this.broadcast(startMsg);
+    const mySlot = this.assignments.get(this.localId) ?? { team: this.localTeam, slot: this.localSlot };
+    this.callbacks.onScoreUpdate(this.scores, this.round, true);
+    this.callbacks.onRoundStart(startMsg, mySlot);
+  }
+
   private handleMessage(msg: PvPMessage): void {
     if (msg.type === 'state') {
       if (msg.state.id === this.localId) return;
       this.updateAvatarState(msg.state);
     } else if (msg.type === 'leave') {
+      this.assignments.delete(msg.id);
       this.removeAvatar(msg.id);
+    } else if (msg.type === 'assign') {
+      this.localTeam = msg.team;
+      this.localSlot = msg.slot;
+      this.scores = { ...msg.scores };
+      this.round = msg.round;
+      this.localHp = 100;
+      this.localAlive = true;
+      const teamLabel = msg.team === 'blue' ? '藍隊' : '金隊';
+      this.callbacks.onStatus('client', `已加入（${teamLabel}）· 房間 ${this.roomCode}`, this.roomCode, this.connections.size);
+      this.callbacks.onScoreUpdate(this.scores, this.round, true);
+      this.callbacks.onAssign(msg.team, msg.slot, this.scores, this.round);
+    } else if (msg.type === 'roundEnd') {
+      this.scores = { ...msg.scores };
+      this.round = msg.round;
+      this.roundLocked = true;
+      this.callbacks.onScoreUpdate(this.scores, this.round, true);
+      this.callbacks.onRoundEnd(msg);
+    } else if (msg.type === 'roundStart') {
+      this.scores = { ...msg.scores };
+      this.round = msg.round;
+      this.roundLocked = false;
+      this.localHp = 100;
+      this.localAlive = true;
+      for (const avatar of this.avatars.values()) {
+        avatar.hp = 100;
+        avatar.alive = true;
+      }
+      const mySlot = msg.assignments[this.localId] ?? { team: this.localTeam, slot: this.localSlot };
+      this.localTeam = mySlot.team;
+      this.localSlot = mySlot.slot;
+      this.callbacks.onScoreUpdate(this.scores, this.round, true);
+      this.callbacks.onRoundStart(msg, mySlot);
     } else if (msg.type === 'shot') {
       if (msg.id !== this.localId) this.callbacks.onRemoteShot(msg);
     } else if (msg.type === 'hit') {
@@ -312,17 +506,23 @@ export class PvPNetwork {
           target.deathAt = performance.now();
         }
       }
+      if (msg.killed && this.mode === 'host') {
+        this.checkRoundEnd();
+      }
     }
   }
 
   leave(silent = false): void {
-    if (this.localId) {
-      this.broadcast({ type: 'leave', id: this.localId });
+    if (this.roundResetTimer !== null) {
+      window.clearTimeout(this.roundResetTimer);
+      this.roundResetTimer = null;
     }
+    if (this.localId) this.broadcast({ type: 'leave', id: this.localId });
     for (const conn of this.connections.values()) {
       try { conn.close(); } catch { /* ignore */ }
     }
     this.connections.clear();
+    this.assignments.clear();
     if (this.peer && !this.peer.destroyed) {
       try { this.peer.destroy(); } catch { /* ignore */ }
     }
@@ -333,6 +533,10 @@ export class PvPNetwork {
     this.localId = '';
     this.localHp = 100;
     this.localAlive = true;
+    this.roundLocked = false;
+    this.scores = { blue: 0, gold: 0 };
+    this.round = 1;
+    this.callbacks.onScoreUpdate(this.scores, this.round, false);
     if (!silent) this.callbacks.onStatus('offline', '已離開 PvP 房間（離線訓練模式）', '', 0);
   }
 
@@ -344,7 +548,7 @@ export class PvPNetwork {
     }
   }
 
-  sendState(state: Omit<PvPPlayerState, 'id' | 'name' | 'hp' | 'alive'>, now: number): void {
+  sendState(state: Omit<PvPPlayerState, 'id' | 'name' | 'team' | 'hp' | 'alive'>, now: number): void {
     if (!this.connected || !this.localId || this.connections.size === 0) return;
     if (now - this.lastSendAt < 33) return; // ~30 Hz sync
     this.lastSendAt = now;
@@ -354,6 +558,7 @@ export class PvPNetwork {
         ...state,
         id: this.localId,
         name: this.localName,
+        team: this.localTeam,
         hp: this.localHp,
         alive: this.localAlive,
       },
@@ -385,12 +590,22 @@ export class PvPNetwork {
       part,
       killed,
     });
+    if (killed && this.mode === 'host') {
+      this.checkRoundEnd();
+    }
+  }
+
+  notifyLocalDeath(): void {
+    this.localAlive = false;
+    this.localHp = 0;
+    this.pvpDeaths++;
+    if (this.mode === 'host') this.checkRoundEnd();
   }
 
   getHitboxMeshes(): THREE.Mesh[] {
     const meshes: THREE.Mesh[] = [];
     for (const avatar of this.avatars.values()) {
-      if (avatar.alive && avatar.group.visible) {
+      if (avatar.alive && avatar.group.visible && avatar.team !== this.localTeam) {
         meshes.push(...avatar.hitboxes);
       }
     }
@@ -401,17 +616,25 @@ export class PvPNetwork {
     return this.avatars.get(id);
   }
 
-  private createAvatar(id: string, name: string): RemoteAvatar {
+  private createAvatar(id: string, name: string, team: PvPTeam): RemoteAvatar {
     const group = new THREE.Group();
     const hitboxes: THREE.Mesh[] = [];
+    const shirtMeshes: THREE.Mesh[] = [];
+    const shirtMat = team === 'blue' ? blueShirtMat : goldShirtMat;
 
-    const addPart = (size: [number, number, number], pos: [number, number, number], mat: THREE.Material, part?: HitboxName): void => {
+    const addPart = (
+      size: [number, number, number],
+      pos: [number, number, number],
+      mat: THREE.Material,
+      part?: HitboxName,
+      isShirt = false,
+    ): void => {
       const geo = new THREE.BoxGeometry(...size);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(...pos);
-      mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
+      if (isShirt) shirtMeshes.push(mesh);
       if (part) {
         const hb = new THREE.Mesh(geo, invisMat);
         hb.position.set(...pos);
@@ -422,52 +645,51 @@ export class PvPNetwork {
       }
     };
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(6.3, 14, 12), skinMat);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(6.3, 12, 10), skinMat);
     head.position.set(0, 66, 0);
-    head.castShadow = true;
     group.add(head);
 
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(6.9, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), helmetMat);
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(6.9, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), helmetMat);
     helmet.position.set(0, 66.5, 0);
-    helmet.castShadow = true;
     group.add(helmet);
 
-    const headHb = new THREE.Mesh(new THREE.SphereGeometry(7.0, 12, 10), invisMat);
+    const headHb = new THREE.Mesh(new THREE.SphereGeometry(7.0, 10, 8), invisMat);
     headHb.position.set(0, 66.4, 0);
     headHb.userData.hitbox = 'head';
     headHb.userData.pvpId = id;
     group.add(headHb);
     hitboxes.push(headHb);
 
-    addPart([28, 22, 16], [0, 50, 0], enemyShirtMat, 'chest');
+    addPart([28, 22, 16], [0, 50, 0], shirtMat, 'chest', true);
     addPart([27, 10, 17.5], [0, 48, 0], vestMat);
-    addPart([24, 12, 14], [0, 33, 0], enemyShirtMat, 'stomach');
-    addPart([8, 30, 10], [-18, 44, 0], enemyShirtMat, 'armLeft');
-    addPart([8, 30, 10], [18, 44, 0], enemyShirtMat, 'armRight');
+    addPart([24, 12, 14], [0, 33, 0], shirtMat, 'stomach', true);
+    addPart([8, 30, 10], [-18, 44, 0], shirtMat, 'armLeft', true);
+    addPart([8, 30, 10], [18, 44, 0], shirtMat, 'armRight', true);
     addPart([11, 32, 14], [-7.5, 16, 0], pantsMat, 'legLeft');
     addPart([11, 32, 14], [7.5, 16, 0], pantsMat, 'legRight');
-    // Visible rifle barrel facing forward (-Z)
     addPart([3.5, 4.5, 32], [14, 48, -14], gunMat);
 
-    // Floating nameplate + HP bar sprite
     const labelCanvas = document.createElement('canvas');
     labelCanvas.width = 256;
     labelCanvas.height = 68;
-    drawNameplate(labelCanvas, name, 100);
+    drawNameplate(labelCanvas, name, 100, team);
     const labelTex = new THREE.CanvasTexture(labelCanvas);
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false }));
     sprite.scale.set(52, 14, 1);
     sprite.position.set(0, 88, 0);
     group.add(sprite);
 
+    const spawn = getTeamSpawn(team, 0);
     this.scene.add(group);
     const avatar: RemoteAvatar = {
       id,
       name,
+      team,
       group,
+      shirtMeshes,
       hitboxes,
-      targetPos: new THREE.Vector3(4400, 0, -2860),
-      targetYaw: Math.PI,
+      targetPos: new THREE.Vector3(spawn.x, 0, spawn.z),
+      targetYaw: spawn.yaw,
       hp: 100,
       alive: true,
       crouch: false,
@@ -476,15 +698,20 @@ export class PvPNetwork {
       labelTex,
       lastHpDrawn: 100,
       lastNameDrawn: name,
+      lastTeamDrawn: team,
     };
     this.avatars.set(id, avatar);
     return avatar;
   }
 
   private updateAvatarState(s: PvPPlayerState): void {
-    const avatar = this.avatars.get(s.id) ?? this.createAvatar(s.id, s.name);
+    const avatar = this.avatars.get(s.id) ?? this.createAvatar(s.id, s.name, s.team);
     avatar.name = s.name;
-    // State sends eye position; avatar origin is at player's feet
+    if (avatar.team !== s.team) {
+      avatar.team = s.team;
+      const mat = s.team === 'blue' ? blueShirtMat : goldShirtMat;
+      for (const m of avatar.shirtMeshes) m.material = mat;
+    }
     const eyeOffset = s.crouch ? 46 : 64;
     avatar.targetPos.set(s.x, s.y - eyeOffset, s.z);
     avatar.targetYaw = s.yaw;
@@ -505,7 +732,6 @@ export class PvPNetwork {
     const lerpAlpha = Math.min(1, dt * 16);
     for (const avatar of this.avatars.values()) {
       avatar.group.position.lerp(avatar.targetPos, lerpAlpha);
-      // Smooth yaw interpolation
       let dy = avatar.targetYaw - avatar.group.rotation.y;
       while (dy > Math.PI) dy -= Math.PI * 2;
       while (dy < -Math.PI) dy += Math.PI * 2;
@@ -519,11 +745,16 @@ export class PvPNetwork {
         avatar.group.rotation.z = Math.min(Math.PI / 2, (elapsed / 450) * (Math.PI / 2));
         avatar.group.visible = elapsed < 1800;
       }
-      if (avatar.hp !== avatar.lastHpDrawn || avatar.name !== avatar.lastNameDrawn) {
-        drawNameplate(avatar.labelCanvas, avatar.name, avatar.hp);
+      if (
+        avatar.hp !== avatar.lastHpDrawn ||
+        avatar.name !== avatar.lastNameDrawn ||
+        avatar.team !== avatar.lastTeamDrawn
+      ) {
+        drawNameplate(avatar.labelCanvas, avatar.name, avatar.hp, avatar.team);
         avatar.labelTex.needsUpdate = true;
         avatar.lastHpDrawn = avatar.hp;
         avatar.lastNameDrawn = avatar.name;
+        avatar.lastTeamDrawn = avatar.team;
       }
     }
   }

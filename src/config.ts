@@ -249,6 +249,21 @@ export const PVP_SPAWNS = [
   { x: 8660, y: 144 + CS2.eyeHeight, z: -1400, yaw: Math.PI }, // East Floor 1 balcony
 ] as const;
 
+export const TEAM_SPAWNS = {
+  blue: [
+    { x: 7800, y: CS2.eyeHeight, z: 240, yaw: 0 },
+    { x: 7660, y: CS2.eyeHeight, z: 280, yaw: 0 },
+    { x: 7940, y: CS2.eyeHeight, z: 280, yaw: 0 },
+    { x: 7520, y: CS2.eyeHeight, z: 220, yaw: 0 },
+  ],
+  gold: [
+    { x: 7800, y: CS2.eyeHeight, z: -1840, yaw: Math.PI },
+    { x: 7660, y: CS2.eyeHeight, z: -1880, yaw: Math.PI },
+    { x: 7940, y: CS2.eyeHeight, z: -1880, yaw: Math.PI },
+    { x: 7520, y: CS2.eyeHeight, z: -1820, yaw: Math.PI },
+  ],
+} as const;
+
 export interface PeekCornerDef {
   id: string;
   /** Center X of the solid wall box */

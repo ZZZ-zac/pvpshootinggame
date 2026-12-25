@@ -4,7 +4,6 @@ import {
   BAYS,
   CS2,
   MODE_LABELS,
-  PVP_SPAWNS,
   TARGET_MODES,
   WEAPONS,
   WEAPON_ORDER,
@@ -25,7 +24,7 @@ import { TargetSpawner } from './targets/spawner';
 import { computeSpreadDegrees, isShotAccurate, traceShot } from './combat/hitscan';
 import { TrainingUI } from './ui/hud';
 import { TrainingAudio } from './audio/sounds';
-import { PvPNetwork } from './net/pvp';
+import { PvPNetwork, getTeamSpawn } from './net/pvp';
 
 const app = document.getElementById('app')!;
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -207,6 +206,7 @@ const ui = new TrainingUI({
 
 const pvp = new PvPNetwork(scene, {
   onStatus: (mode, text, roomCode) => ui.setPvpStatus(mode, text, roomCode),
+  onScoreUpdate: (scores, round, visible) => ui.setPvpScoreboard(scores, round, visible),
   onRemoteShot: (msg) => {
     spawnTracer(new THREE.Vector3(msg.ox, msg.oy, msg.oz), new THREE.Vector3(msg.tx, msg.ty, msg.tz));
     audio.shot(msg.weapon);
@@ -215,37 +215,31 @@ const pvp = new PvPNetwork(scene, {
     if (!pvp.localAlive) return;
     pvp.localHp = Math.max(0, pvp.localHp - msg.damage);
     if (pvp.localHp <= 0 || msg.killed) {
-      pvp.localAlive = false;
-      pvp.pvpDeaths++;
       fireHeld = false;
-      ui.toast(`被 ${msg.fromName} 擊殺！2 秒後重生`);
-      window.setTimeout(() => {
-        if (!pvp.connected) return;
-        pvp.localHp = 100;
-        pvp.localAlive = true;
-        // Pick one of the 4 multi-floor PvP arena spawns
-        const sp = PVP_SPAWNS[Math.floor(Math.random() * PVP_SPAWNS.length)];
-        player.teleport(sp.x, sp.y, sp.z, sp.yaw);
-        currentBay = 'pvp';
-        ui.setBay('pvp');
-        ui.toast('已重生 · HP 100');
-      }, 2000);
+      pvp.notifyLocalDeath();
+      ui.toast(`被 ${msg.fromName} 擊殺！等待本回合結束…`);
     } else {
       ui.toast(`-${msg.damage} HP（剩餘 ${pvp.localHp}）`);
     }
   },
-  onPeerJoined: (isHost) => {
+  onAssign: (team, slot) => {
+    const sp = getTeamSpawn(team, slot);
     currentBay = 'pvp';
     ui.setBay('pvp');
-    if (isHost) {
-      const sp = PVP_SPAWNS[0];
-      player.teleport(sp.x, sp.y, sp.z, sp.yaw);
-      ui.toast('朋友已加入！已傳送至 PvP 多層競技場（南側掩體）');
-    } else {
-      const sp = PVP_SPAWNS[1];
-      player.teleport(sp.x, sp.y, sp.z, sp.yaw);
-      ui.toast('已連線！已傳送至 PvP 多層競技場（北側掩體）');
-    }
+    player.teleport(sp.x, sp.y, sp.z, sp.yaw);
+    ui.toast(`已分配至${team === 'blue' ? '藍隊（南側）' : '金隊（北側）'} · 第 ${pvp.round} 回合`);
+  },
+  onRoundEnd: (msg) => {
+    const winLabel = msg.winner === 'blue' ? '藍隊' : '金隊';
+    ui.toast(`${winLabel}勝出！比分 ${msg.scores.blue} : ${msg.scores.gold} · 即將開始第 ${msg.round} 回合`);
+  },
+  onRoundStart: (msg, mySlot) => {
+    const sp = getTeamSpawn(mySlot.team, mySlot.slot);
+    currentBay = 'pvp';
+    ui.setBay('pvp');
+    fireHeld = false;
+    player.teleport(sp.x, sp.y, sp.z, sp.yaw);
+    ui.toast(`第 ${msg.round} 回合開始！${mySlot.team === 'blue' ? '藍隊' : '金隊'} · HP 100`);
   },
   onPeerLeft: (name) => ui.toast(`${name} 已離開房間`),
 });
@@ -335,6 +329,7 @@ const advanceTo = (time: number): void => {
 
 const fire = (): void => {
   if (!weapon.canFire) return;
+  if (pvp.connected && !pvp.localAlive) return;
   const scopedShot = weapon.visualScoped;
   player.syncCamera(1);
   spawner.setTime(simulationTime, settings);
