@@ -174,7 +174,7 @@ export class TrainingUI {
     label: string; calibre: string;
     kills: number; shots: number; hits: number; score: number; streak: number; bestStreak: number;
     reactionLast: number | null; reactionBest: number | null; sessionMs: number; boltProgress: number;
-    groups: GameSettings['groups']; modeKills: Record<TargetMode, number>;
+    groups: GameSettings['groups']; modeKills: Record<TargetMode, number>; fps: number;
   }): void {
     element('ammo-mag').textContent = String(data.ammo);
     element('ammo-reserve').textContent = this.settings.infiniteAmmo ? '∞' : String(data.reserve);
@@ -199,6 +199,10 @@ export class TrainingUI {
     element('stat-score').textContent = String(data.score);
     element('stat-streak').textContent = String(data.streak);
     element('session-time').textContent = formatTime(data.sessionMs);
+    const fpsEl = element('stat-fps');
+    fpsEl.textContent = data.fps > 0 ? `${data.fps} FPS` : '— FPS';
+    fpsEl.classList.toggle('fps-mid', data.fps > 0 && data.fps < 60 && data.fps >= 30);
+    fpsEl.classList.toggle('fps-low', data.fps > 0 && data.fps < 30);
     for (const mode of TARGET_MODES) element(`kills-${mode}`).textContent = String(data.modeKills[mode]);
 
     const crosshair = element('crosshair');

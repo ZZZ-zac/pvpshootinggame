@@ -44,6 +44,7 @@ const weapons: Record<WeaponId, Weapon> = {
   awp: new Weapon(WEAPONS.awp),
   ak47: new Weapon(WEAPONS.ak47),
   m4a1: new Weapon(WEAPONS.m4a1),
+  m4a4: new Weapon(WEAPONS.m4a4),
   deagle: new Weapon(WEAPONS.deagle),
 };
 let weapon = weapons.awp;
@@ -77,6 +78,9 @@ let boltSoundPlayed = false;
 let wasLocked = false;
 let bobPhase = 0;
 let muzzleFlashUntil = 0;
+let fpsFrames = 0;
+let fpsLastSample = nowMs();
+let currentFps = 0;
 
 // Visual bullet tracers, cover/target impact markers & ejected brass shell casings
 interface TracerEffect { line: THREE.Line; expiresAt: number }
@@ -100,18 +104,21 @@ const SHELL_SPECS: Record<WeaponId, { radius: number; length: number; color: num
   awp: { radius: 0.62, length: 3.8, color: 0xd6ab3c, speedRight: 95, speedUp: 115, backSpeed: 28 },
   ak47: { radius: 0.45, length: 2.8, color: 0xd4a942, speedRight: 135, speedUp: 125, backSpeed: 35 },
   m4a1: { radius: 0.36, length: 2.4, color: 0xcfae52, speedRight: 128, speedUp: 120, backSpeed: 30 },
+  m4a4: { radius: 0.36, length: 2.4, color: 0xd4b24f, speedRight: 132, speedUp: 126, backSpeed: 32 },
   deagle: { radius: 0.6, length: 1.9, color: 0xe2be55, speedRight: 118, speedUp: 145, backSpeed: 40 },
 };
 const shellGeos: Record<WeaponId, THREE.CylinderGeometry> = {
   awp: new THREE.CylinderGeometry(SHELL_SPECS.awp.radius, SHELL_SPECS.awp.radius, SHELL_SPECS.awp.length, 8),
   ak47: new THREE.CylinderGeometry(SHELL_SPECS.ak47.radius, SHELL_SPECS.ak47.radius, SHELL_SPECS.ak47.length, 8),
   m4a1: new THREE.CylinderGeometry(SHELL_SPECS.m4a1.radius, SHELL_SPECS.m4a1.radius, SHELL_SPECS.m4a1.length, 8),
+  m4a4: new THREE.CylinderGeometry(SHELL_SPECS.m4a4.radius, SHELL_SPECS.m4a4.radius, SHELL_SPECS.m4a4.length, 8),
   deagle: new THREE.CylinderGeometry(SHELL_SPECS.deagle.radius, SHELL_SPECS.deagle.radius, SHELL_SPECS.deagle.length, 8),
 };
 const shellMats: Record<WeaponId, THREE.MeshStandardMaterial> = {
   awp: new THREE.MeshStandardMaterial({ color: SHELL_SPECS.awp.color, metalness: 0.85, roughness: 0.28, transparent: true }),
   ak47: new THREE.MeshStandardMaterial({ color: SHELL_SPECS.ak47.color, metalness: 0.85, roughness: 0.3, transparent: true }),
   m4a1: new THREE.MeshStandardMaterial({ color: SHELL_SPECS.m4a1.color, metalness: 0.85, roughness: 0.28, transparent: true }),
+  m4a4: new THREE.MeshStandardMaterial({ color: SHELL_SPECS.m4a4.color, metalness: 0.85, roughness: 0.28, transparent: true }),
   deagle: new THREE.MeshStandardMaterial({ color: SHELL_SPECS.deagle.color, metalness: 0.88, roughness: 0.24, transparent: true }),
 };
 const muzzleLight = new THREE.PointLight(0xffcf7a, 0, 180);
@@ -719,6 +726,14 @@ const render = (alpha: number): void => {
     : 0;
   ui.setScope(scoped ? 1 : 0, blurPx);
 
+  fpsFrames++;
+  const fpsElapsed = now - fpsLastSample;
+  if (fpsElapsed >= 500) {
+    currentFps = Math.round((fpsFrames * 1000) / fpsElapsed);
+    fpsFrames = 0;
+    fpsLastSample = now;
+  }
+
   ui.update({
     ammo: weapon.ammo, reserve: weapon.reserve, phase: weapon.phase, speed: player.horizontalSpeed,
     accurate: isAccurate,
@@ -734,6 +749,7 @@ const render = (alpha: number): void => {
     boltProgress: weapon.progress,
     groups: settings.groups,
     modeKills,
+    fps: currentFps,
   });
   renderer.render(scene, player.camera);
 };

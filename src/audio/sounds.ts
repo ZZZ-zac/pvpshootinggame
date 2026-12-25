@@ -20,6 +20,7 @@ export class TrainingAudio {
       awp: { duration: 0.36, decay: 0.065, startFreq: 2100, endFreq: 130, volume: 0.65, thumpFreq: 85, thumpVol: 0.25 },
       ak47: { duration: 0.16, decay: 0.032, startFreq: 2800, endFreq: 260, volume: 0.42, thumpFreq: 120, thumpVol: 0.14 },
       m4a1: { duration: 0.11, decay: 0.022, startFreq: 1400, endFreq: 320, volume: 0.24, thumpFreq: 150, thumpVol: 0.06 },
+      m4a4: { duration: 0.13, decay: 0.027, startFreq: 2550, endFreq: 310, volume: 0.36, thumpFreq: 135, thumpVol: 0.12 },
       deagle: { duration: 0.24, decay: 0.045, startFreq: 2600, endFreq: 190, volume: 0.52, thumpFreq: 105, thumpVol: 0.2 },
     };
     const p = profiles[weaponId];

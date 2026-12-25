@@ -27,7 +27,7 @@
     </div>
     <div id="hud" class="hud hidden" aria-live="polite">
       <div class="hud-top">
-        <div class="brand"><span class="brand-mark"></span><b>AWP LAB</b><small id="session-time">00:00</small><small>LOCAL / SUBTICK</small></div>
+        <div class="brand"><span class="brand-mark"></span><b>AWP LAB</b><small id="session-time">00:00</small><small id="stat-fps" class="fps-badge">— FPS</small><small>LOCAL / SUBTICK</small></div>
         <div class="session-stats">
           <div><span>分數</span><strong id="stat-score">0</strong></div>
           <div><span>連殺</span><strong id="stat-streak">0</strong></div>
@@ -93,7 +93,8 @@
           <label>武器<select id="weapon-select">
             <option value="awp">AWP — 栓動狙擊（開鏡）</option>
             <option value="ak47">AK-47 — 全自動</option>
-            <option value="m4a1">M4A1-S — 全自動</option>
+            <option value="m4a1">M4A1-S — 全自動（射程 1500u）</option>
+            <option value="m4a4">M4A4 — 全自動（667 RPM · 射程 1500u）</option>
             <option value="deagle">Desert Eagle — 半自動</option>
           </select></label>
           <p class="hint">按 <kbd>Q</kbd> 循環切換武器；步槍可按住左鍵連發。</p>

@@ -27,7 +27,7 @@ export const CS2 = {
 
 export type HitboxName = 'head' | 'chest' | 'stomach' | 'armLeft' | 'armRight' | 'legLeft' | 'legRight';
 
-export type WeaponId = 'awp' | 'ak47' | 'm4a1' | 'deagle';
+export type WeaponId = 'awp' | 'ak47' | 'm4a1' | 'm4a4' | 'deagle';
 
 /**
  * Cumulative per-bullet recoil offsets in degrees, relative to bullet 1 (0, 0).
@@ -58,6 +58,7 @@ export interface WeaponDefinition {
   armorPenetration: number;
   headshotMultiplier: number;
   rangeModifier: number; // damage multiplier per 500 units
+  maxRange?: number; // optional hard raycast limit in Hammer units (defaults to 6000)
   accurateSpeedRatio: number; // CS2 ~34% of maxSpeed deadzone
   inaccuracyStand: number; // degrees
   inaccuracyCrouch: number; // degrees
@@ -108,7 +109,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     id: 'ak47', label: 'AK-47', calibre: '7.62 MM', magazine: 30, reserve: 90,
     cycleTime: 0.1, singleCycleTime: 60 / 500, reloadTime: 2.43, deployTime: 1.0, // 600 RPM auto, 500 RPM single-shot
     maxSpeed: 215, scoped: false, bolt: false, auto: true,
-    baseDamage: 36, armorPenetration: 0.775, headshotMultiplier: 4.0, rangeModifier: 0.98,
+    baseDamage: 36, armorPenetration: 0.775, headshotMultiplier: 4.0, rangeModifier: 0.98, maxRange: 1500,
     accurateSpeedRatio: 0.34,
     inaccuracyStand: 0.18, inaccuracyCrouch: 0.11, inaccuracyMove: 8.5, inaccuracyJump: 9.5,
     // Measured CS2 1.41.9.0 cumulative recoil (30 bullets, degrees, +pitch up, +yaw right)
@@ -129,7 +130,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     id: 'm4a1', label: 'M4A1-S', calibre: '5.56 MM', magazine: 20, reserve: 60, // post-Mar 2026: 3 spare mags
     cycleTime: 0.1, singleCycleTime: 60 / 500, reloadTime: 3.07, deployTime: 1.13, // 600 RPM auto, 500 RPM single-shot
     maxSpeed: 225, scoped: false, bolt: false, auto: true,
-    baseDamage: 38, armorPenetration: 0.70, headshotMultiplier: 3.48, rangeModifier: 0.94,
+    baseDamage: 38, armorPenetration: 0.70, headshotMultiplier: 3.48, rangeModifier: 0.94, maxRange: 1500,
     accurateSpeedRatio: 0.34,
     inaccuracyStand: 0.12, inaccuracyCrouch: 0.08, inaccuracyMove: 7.0, inaccuracyJump: 8.5,
     // Measured CS2 1.41.9.0 cumulative recoil (20 bullets, degrees, +pitch up, +yaw right)
@@ -141,6 +142,27 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
       yaw: [
         0.000, -0.006, 0.191, -0.072, 0.263, 0.477, -0.281, -0.680, -1.593, -1.229,
         -0.418, 0.782, 1.796, 2.690, 2.523, 2.106, 2.588, 3.130, 3.005, 2.981,
+      ],
+    },
+  },
+  m4a4: {
+    id: 'm4a4', label: 'M4A4', calibre: '5.56 MM', magazine: 30, reserve: 120, // post-Mar 2026: 4 spare mags
+    cycleTime: 0.09, singleCycleTime: 60 / 500, reloadTime: 3.07, deployTime: 1.13, // 667 RPM auto, 500 RPM single-shot
+    maxSpeed: 225, scoped: false, bolt: false, auto: true,
+    baseDamage: 33, armorPenetration: 0.70, headshotMultiplier: 4.0, rangeModifier: 0.97, maxRange: 1500,
+    accurateSpeedRatio: 0.34,
+    inaccuracyStand: 0.15, inaccuracyCrouch: 0.09, inaccuracyMove: 7.5, inaccuracyJump: 9.0,
+    // Measured CS2 1.41.9.0 cumulative recoil (30 bullets, degrees, +pitch up, +yaw right)
+    recoil: {
+      pitch: [
+        0.000, 0.567, 1.480, 2.743, 3.951, 5.267, 6.148, 6.931, 7.149, 7.518,
+        7.929, 7.888, 7.735, 7.366, 7.618, 7.958, 7.934, 7.647, 7.929, 8.016,
+        8.227, 8.233, 8.432, 8.624, 8.717, 8.811, 8.921, 9.026, 9.108, 9.114,
+      ],
+      yaw: [
+        0.000, 0.018, 0.215, -0.036, 0.310, 0.656, -0.197, -0.794, -2.016, -1.665,
+        -0.800, 0.734, 2.130, 3.434, 3.547, 3.100, 3.648, 4.372, 4.301, 2.559,
+        1.855, 0.507, -0.078, -0.674, -0.203, -0.370, -0.573, -0.764, -0.985, -0.991,
       ],
     },
   },
@@ -159,7 +181,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   },
 };
 
-export const WEAPON_ORDER: WeaponId[] = ['awp', 'ak47', 'm4a1', 'deagle'];
+export const WEAPON_ORDER: WeaponId[] = ['awp', 'ak47', 'm4a1', 'm4a4', 'deagle'];
 
 export type TargetMode =
   | 'fixed'

@@ -96,6 +96,33 @@ const buildM4a1 = (): GunModel => {
   };
 };
 
+const buildM4a4 = (): GunModel => {
+  const group = new THREE.Group();
+  const add = (mesh: THREE.Mesh): THREE.Mesh => {
+    mesh.castShadow = false;
+    group.add(mesh);
+    return mesh;
+  };
+  // Receiver & flat-top rail
+  add(box(6.2, 8.2, 31, polymer, [0, 0, -4]));
+  add(box(3.2, 1.4, 14, steel, [0, 4.8, -8]));
+  // Handguard & unsuppressed barrel (shorter profile than M4A1-S)
+  add(box(6.4, 6.2, 15, steel, [0, 0.8, -19]));
+  add(cylinder(1.15, 1.35, 16, steel, [0, 1.8, -32], [Math.PI / 2, 0, 0]));
+  // Front sight triangle & flash hider
+  add(box(1.4, 5.2, 2.2, steel, [0, 4.4, -27]));
+  add(cylinder(1.45, 1.45, 3.2, steel, [0, 1.8, -40], [Math.PI / 2, 0, 0], 8));
+  // Buttstock & 30-round STANAG magazine
+  add(box(5.4, 7.6, 12, polymer, [0, -0.4, 14]));
+  const mag = add(box(5.2, 11.2, 7.2, magazineMat, [0, -7.8, 2.2], [0.36, 0, 0]));
+  return {
+    group,
+    magazine: mag,
+    magRestPos: mag.position.clone(),
+    magRestRot: mag.rotation.clone(),
+  };
+};
+
 const buildDeagle = (): GunModel => {
   const group = new THREE.Group();
   const add = (mesh: THREE.Mesh): THREE.Mesh => {
@@ -127,7 +154,12 @@ const buildDeagle = (): GunModel => {
 };
 
 export const buildGunModel = (id: WeaponId): GunModel => {
-  const model = id === 'awp' ? buildAwp() : id === 'ak47' ? buildAk47() : id === 'm4a1' ? buildM4a1() : buildDeagle();
+  const model =
+    id === 'awp' ? buildAwp()
+      : id === 'ak47' ? buildAk47()
+        : id === 'm4a1' ? buildM4a1()
+          : id === 'm4a4' ? buildM4a4()
+            : buildDeagle();
   model.group.position.set(20, -19, -32);
   model.group.rotation.y = -0.04;
   return model;

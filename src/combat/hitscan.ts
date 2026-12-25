@@ -69,7 +69,7 @@ export const traceShot = (
     direction.addScaledVector(right, x * spread).addScaledVector(up, y * spread).normalize();
   }
 
-  const maxRange = 6000;
+  const maxRange = weapon.maxRange ?? 6000;
   const raycaster = new THREE.Raycaster(origin, direction, 0.1, maxRange);
 
   // Check solid cover (walls & crates) first to block shots through geometry
