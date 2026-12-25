@@ -223,7 +223,7 @@ export const MODE_LABELS: Record<TargetMode, string> = {
 
 export type PeekStyle = 'mixed' | 'wide' | 'jiggle' | 'crouch';
 
-export type BayId = 'main' | 'peek' | 'west' | 'battle';
+export type BayId = 'main' | 'peek' | 'west' | 'battle' | 'pvp';
 
 export interface BaySpawn {
   id: BayId;
@@ -239,6 +239,14 @@ export const BAYS: readonly BaySpawn[] = [
   { id: 'peek', label: '探頭區（東翼）', x: 1800, y: CS2.eyeHeight, z: 220, yaw: 0 },
   { id: 'west', label: '窄縫／高台區（西翼）', x: -1680, y: CS2.eyeHeight, z: 220, yaw: 0 },
   { id: 'battle', label: '戰術對戰場', x: 4400, y: CS2.eyeHeight, z: 220, yaw: 0 },
+  { id: 'pvp', label: 'PvP 多層競技場', x: 7800, y: CS2.eyeHeight, z: 240, yaw: 0 },
+] as const;
+
+export const PVP_SPAWNS = [
+  { x: 7800, y: CS2.eyeHeight, z: 240, yaw: 0 }, // South bunker (facing North)
+  { x: 7800, y: CS2.eyeHeight, z: -1840, yaw: Math.PI }, // North bunker (facing South)
+  { x: 6940, y: 144 + CS2.eyeHeight, z: -200, yaw: 0 }, // West Floor 1 balcony
+  { x: 8660, y: 144 + CS2.eyeHeight, z: -1400, yaw: Math.PI }, // East Floor 1 balcony
 ] as const;
 
 export interface PeekCornerDef {

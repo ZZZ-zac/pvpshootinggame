@@ -4,6 +4,7 @@ import {
   BAYS,
   CS2,
   MODE_LABELS,
+  PVP_SPAWNS,
   TARGET_MODES,
   WEAPONS,
   WEAPON_ORDER,
@@ -222,11 +223,11 @@ const pvp = new PvPNetwork(scene, {
         if (!pvp.connected) return;
         pvp.localHp = 100;
         pvp.localAlive = true;
-        // Alternate spawns on Battle Compound so players don't spawn on top of each other
-        const north = Math.random() < 0.5;
-        player.teleport(4400, north ? 80 + CS2.eyeHeight : CS2.eyeHeight, north ? -2860 : 220, north ? Math.PI : 0);
-        currentBay = 'battle';
-        ui.setBay('battle');
+        // Pick one of the 4 multi-floor PvP arena spawns
+        const sp = PVP_SPAWNS[Math.floor(Math.random() * PVP_SPAWNS.length)];
+        player.teleport(sp.x, sp.y, sp.z, sp.yaw);
+        currentBay = 'pvp';
+        ui.setBay('pvp');
         ui.toast('已重生 · HP 100');
       }, 2000);
     } else {
@@ -234,14 +235,16 @@ const pvp = new PvPNetwork(scene, {
     }
   },
   onPeerJoined: (isHost) => {
-    currentBay = 'battle';
-    ui.setBay('battle');
+    currentBay = 'pvp';
+    ui.setBay('pvp');
     if (isHost) {
-      player.teleport(4400, CS2.eyeHeight, 220, 0);
-      ui.toast('朋友已加入！已傳送至戰術對戰場（南側）');
+      const sp = PVP_SPAWNS[0];
+      player.teleport(sp.x, sp.y, sp.z, sp.yaw);
+      ui.toast('朋友已加入！已傳送至 PvP 多層競技場（南側掩體）');
     } else {
-      player.teleport(4400, 80 + CS2.eyeHeight, -2860, Math.PI);
-      ui.toast('已連線！已傳送至戰術對戰場（北側高台）');
+      const sp = PVP_SPAWNS[1];
+      player.teleport(sp.x, sp.y, sp.z, sp.yaw);
+      ui.toast('已連線！已傳送至 PvP 多層競技場（北側掩體）');
     }
   },
   onPeerLeft: (name) => ui.toast(`${name} 已離開房間`),

@@ -9,6 +9,7 @@ import {
 } from '../config';
 import type { Collider } from '../player/movement';
 import { buildBattleMap } from './battlemap';
+import { buildPvpArena } from './pvpmap';
 
 export interface ArenaResult {
   colliders: Collider[];
@@ -338,6 +339,9 @@ export const createArena = (scene: THREE.Scene): ArenaResult => {
   battleBanner.position.set(2384, 290, 220);
   battleBanner.rotation.y = -Math.PI / 2;
   scene.add(battleBanner);
+
+  // ---- Dedicated Multi-Floor PvP Arena (X: 6600..9000, Z: -2000..400) ----
+  buildPvpArena(scene, colliders, coverMeshes);
 
   // ---- Lighting & recalibrated shadow frustum ----
   const hemisphere = new THREE.HemisphereLight(0xe4eeef, 0x5c635d, 2.3);
