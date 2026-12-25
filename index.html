@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0e11" />
+    <title>CS2 AWP Training</title>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="boot" class="overlay boot">
+      <div class="boot-card">
+        <div class="eyebrow">LOCAL TRAINING / SOURCE-STYLE PHYSICS</div>
+        <h1>AWP <span>PRECISION LAB</span></h1>
+        <p class="lede">以 CS2 靈敏度、Source 移動物理與 subtick 輸入，分區訓練正面精準、兩側橫移、背後跳躍、快速甩槍、移動跟槍與限定反應區。</p>
+        <div class="setting-grid">
+          <label>CS2 靈敏度<input id="start-sens" type="number" min="0.01" max="20" step="0.01" value="1.00" /></label>
+          <label>開鏡靈敏度比<input id="start-zoom" type="number" min="0.1" max="3" step="0.01" value="1.00" /></label>
+        </div>
+        <button id="start-button" class="primary" type="button">開始訓練</button>
+        <div class="controls-list">
+          <span><kbd>WASD</kbd> 移動</span><span><kbd>Shift</kbd> 靜步</span><span><kbd>Ctrl</kbd> 蹲下</span><span><kbd>Space</kbd> 跳躍</span><span><kbd>RMB</kbd> 開鏡／切倍率</span><span><kbd>LMB</kbd> 射擊</span><span><kbd>R</kbd> 換彈</span><span><kbd>Q</kbd> 切換武器</span><span><kbd>G</kbd> 切換訓練區</span><span><kbd>1–9</kbd> 訓練分區</span><span><kbd>F</kbd> 重置統計</span><span><kbd>M</kbd> 靜音</span><span><kbd>Tab</kbd> 設定</span>
+        </div>
+        <p id="browser-note" class="note">進入後點擊畫面鎖定滑鼠；Esc 可隨時釋放。</p>
+      </div>
+    </div>
+    <div id="hud" class="hud hidden" aria-live="polite">
+      <div class="hud-top">
+        <div class="brand"><span class="brand-mark"></span><b>AWP LAB</b><small id="session-time">00:00</small><small>LOCAL / SUBTICK</small></div>
+        <div class="session-stats">
+          <div><span>分數</span><strong id="stat-score">0</strong></div>
+          <div><span>連殺</span><strong id="stat-streak">0</strong></div>
+          <div><span>擊殺</span><strong id="stat-kills">0</strong></div>
+          <div><span>射擊</span><strong id="stat-shots">0</strong></div>
+          <div><span>命中率</span><strong id="stat-accuracy">—</strong></div>
+          <div><span>反應</span><strong id="stat-reaction">—</strong></div>
+          <div><span>最佳</span><strong id="stat-best">—</strong></div>
+        </div>
+        <div class="hud-actions"><button id="mute-button" class="ghost" type="button" aria-pressed="false">音效：開</button><button id="open-panel" class="ghost" type="button">訓練設定 <kbd>Tab</kbd></button></div>
+      </div>
+      <div id="crosshair" class="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="hitmarker" class="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="damage-feed" class="damage-feed"></div>
+      <div class="hud-bottom">
+        <div class="weapon-status">
+          <div class="weapon-icon" id="weapon-icon">AWP</div>
+          <div><span id="weapon-state">READY</span><small id="movement-state">精準</small></div>
+        </div>
+        <div class="ammo"><strong id="ammo-mag">5</strong><span>/</span><b id="ammo-reserve">∞</b><small id="ammo-calibre">.338 LAPUA</small></div>
+      </div>
+      <div class="quick-modes">
+        <button data-mode="fixed" type="button"><kbd>1</kbd> 正面固定</button>
+        <button data-mode="moving" type="button"><kbd>2</kbd> 兩側橫移</button>
+        <button data-mode="jumping" type="button"><kbd>3</kbd> 背後跳躍</button>
+        <button data-mode="reaction" type="button"><kbd>4</kbd> 反應區</button>
+        <button data-mode="flick" type="button"><kbd>5</kbd> 甩槍</button>
+        <button data-mode="track" type="button"><kbd>6</kbd> 跟槍</button>
+        <button data-mode="peek" type="button"><kbd>7</kbd> 牆角探頭</button>
+        <button data-mode="gap" type="button"><kbd>8</kbd> 窄縫狙擊</button>
+        <button data-mode="elevation" type="button"><kbd>9</kbd> 高低差</button>
+        <button data-mode="battle" type="button"><kbd>0</kbd> 戰術靶場</button>
+      </div>
+      <div id="start-hint" class="start-hint hidden">點擊畫面開始 · Esc 釋放滑鼠</div>
+    </div>
+    <div id="scope" class="scope hidden" aria-hidden="true"></div>
+    <div id="panel" class="panel-overlay hidden">
+      <aside class="panel" aria-label="訓練設定">
+        <header><div><span class="eyebrow">TRAINING CONFIG</span><h2>訓練設定</h2></div><button id="close-panel" class="icon-button" type="button" aria-label="關閉設定">×</button></header>
+        <section>
+          <h3>訓練區傳送 <kbd>G</kbd></h3>
+          <div class="bay-buttons">
+            <button data-bay="main" class="secondary active" type="button">主射擊場（含 3500u）</button>
+            <button data-bay="peek" class="secondary" type="button">東翼：探頭牆</button>
+            <button data-bay="west" class="secondary" type="button">西翼：窄縫／高台</button>
+            <button data-bay="battle" class="secondary" type="button">戰術對戰場（多目標）</button>
+          </div>
+          <p class="hint">按 <kbd>G</kbd> 可在三個訓練區之間快速循環傳送，也可直接從主射擊場兩側拱門走過去。</p>
+        </section>
+        <section>
+          <h3>線上 PvP 對戰（免區網 · WebRTC）</h3>
+          <label>暱稱<input id="pvp-name" type="text" maxlength="14" value="Player" placeholder="輸入你的名稱" /></label>
+          <label>房間代碼<input id="pvp-code" type="text" maxlength="8" placeholder="例如 AB12CD" style="text-transform:uppercase" /></label>
+          <div class="bay-buttons">
+            <button id="pvp-host" class="secondary" type="button">建立房間</button>
+            <button id="pvp-join" class="secondary" type="button">加入房間</button>
+            <button id="pvp-leave" class="secondary hidden" type="button">離開房間</button>
+          </div>
+          <p id="pvp-status" class="hint">離線模式：建立房間後將 6 碼代碼傳給朋友即可跨網路對戰。</p>
+        </section>
+        <section>
+          <h3>武器</h3>
+          <label>武器<select id="weapon-select">
+            <option value="awp">AWP — 栓動狙擊（開鏡）</option>
+            <option value="ak47">AK-47 — 全自動</option>
+            <option value="m4a1">M4A1-S — 全自動</option>
+            <option value="deagle">Desert Eagle — 半自動</option>
+          </select></label>
+          <p class="hint">按 <kbd>Q</kbd> 循環切換武器；步槍可按住左鍵連發。</p>
+        </section>
+        <section>
+          <h3>滑鼠與視角</h3>
+          <label>CS2 靈敏度 <output id="sens-value">1.00</output><input id="panel-sens" type="range" min="0.05" max="5" step="0.01" value="1" /></label>
+          <label>開鏡靈敏度比 <output id="zoom-value">1.00</output><input id="panel-zoom" type="range" min="0.1" max="2" step="0.01" value="1" /></label>
+          <p class="hint">等距匹配建議值：0.8189（已依 CS2 FOV 比例縮放）</p>
+        </section>
+        <section>
+          <h3>目標群組</h3>
+          <p class="hint layout-hint">靶群自動分佈在不同左右位置與前後距離；綠色數字為該模式擊殺數。</p>
+          <label class="check"><input id="toggle-fixed" type="checkbox" checked /> 固定靶（正面精準） <output id="count-fixed-value">6</output><output id="kills-fixed" class="mode-kills" title="擊殺數">0</output></label>
+          <label class="range-only">數量<input id="count-fixed" type="range" min="1" max="12" step="1" value="6" /></label>
+          <label class="check"><input id="toggle-moving" type="checkbox" checked /> 左右移動靶（兩側橫移） <output id="count-moving-value">6</output><output id="kills-moving" class="mode-kills" title="擊殺數">0</output></label>
+          <label class="range-only">數量<input id="count-moving" type="range" min="1" max="12" step="1" value="6" /></label>
+          <label class="check"><input id="toggle-jumping" type="checkbox" checked /> 左右跳躍靶（背後轉向） <output id="count-jumping-value">6</output><output id="kills-jumping" class="mode-kills" title="擊殺數">0</output></label>
+          <label class="range-only">數量<input id="count-jumping" type="range" min="1" max="12" step="1" value="6" /></label>
+          <label class="check"><input id="toggle-reaction" type="checkbox" checked /> 反應靶（限定區 · 每次 2 秒） <output id="count-reaction-value">1</output><output id="kills-reaction" class="mode-kills" title="擊殺數">0</output></label>
+          <label class="range-only">數量<input id="count-reaction" type="range" min="1" max="4" step="1" value="1" /></label>
+          <label class="check"><input id="toggle-flick" type="checkbox" checked /> 甩槍靶（隨機遠點 · 每次 1.5 秒） <output id="count-flick-value">1</output><output id="kills-flick" class="mode-kills" title="擊殺數">0</output></label>
+          <label class="range-only">數量<input id="count-flick" type="range" min="1" max="4" step="1" value="1" /></label>
+          <label class="check"><input id="toggle-track" type="checkbox" checked /> 跟槍靶（環繞移動） <output id="count-track-value">4</output><output id="kills-track" class="mode-kills" title="擊殺數">0</output></label>
+          <label class="range-only">數量<input id="count-track" type="range" min="1" max="8" step="1" value="4" /></label>
+          <label class="check"><input id="toggle-peek" type="checkbox" checked /> 牆角探頭靶（東翼） <output id="count-peek-value">2</output><output id="kills-peek" class="mode-kills" title="擊殺數">0</output></label>
+          <label class="range-only">數量<input id="count-peek" type="range" min="1" max="6" step="1" value="2" /></label>
+          <label>探頭類型<select id="peek-style">
+            <option value="mixed">混合（拉大／抖肩／蹲拉）</option>
+            <option value="wide">拉大身位（Wide Swing）</option>
+            <option value="jiggle">抖肩假探（Jiggle / Shoulder）</option>
+            <option value="crouch">蹲拉探頭（Crouch Peek）</option>
+          </select></label>
+          <label class="check"><input id="toggle-gap" type="checkbox" checked /> 窄縫狙擊靶（西翼中門） <output id="count-gap-value">1</output><output id="kills-gap" class="mode-kills" title="擊殺數">0</output></label>
+          <label class="range-only">數量<input id="count-gap" type="range" min="1" max="3" step="1" value="1" /></label>
+          <label class="check"><input id="toggle-elevation" type="checkbox" checked /> 高低差靶（西翼高台） <output id="count-elevation-value">3</output><output id="kills-elevation" class="mode-kills" title="擊殺數">0</output></label>
+          <label class="range-only">數量<input id="count-elevation" type="range" min="1" max="6" step="1" value="3" /></label>
+          <label class="check"><input id="toggle-battle" type="checkbox" checked /> 戰術靶場（多目標對戰場） <output id="count-battle-value">14</output><output id="kills-battle" class="mode-kills" title="擊殺數">0</output></label>
+          <label class="range-only">數量<input id="count-battle" type="range" min="1" max="14" step="1" value="14" /></label>
+          <label>移動速度 <output id="speed-value">100 u/s</output><input id="panel-speed" type="range" min="30" max="220" step="5" value="100" /></label>
+          <label>橫移幅度 <output id="range-value">160 u</output><input id="panel-range" type="range" min="40" max="280" step="10" value="160" /></label>
+        </section>
+        <section>
+          <h3>訓練規則</h3>
+          <label>世界 tick <select id="tick-rate"><option value="64">64 tick（CS2 標準）</option><option value="128">128 tick</option></select></label>
+          <label class="check"><input id="infinite-ammo" type="checkbox" checked /> 無限備彈</label>
+          <label class="check"><input id="armor-toggle" type="checkbox" checked /> 目標頭盔護甲（M4 爆頭需 2 槍）</label>
+          <label class="check"><input id="subtick-toggle" type="checkbox" checked /> Subtick 精準輸入</label>
+          <button id="reset-stats" class="secondary" type="button">重置統計</button>
+        </section>
+        <footer><span>64 TICK WORLD</span><span>SOURCE UNITS</span><span>NO NETCODE</span></footer>
+      </aside>
+    </div>
+    <div id="toast" class="toast hidden" role="status"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

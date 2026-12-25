@@ -1,0 +1,294 @@
+import {
+  TARGET_MODES,
+  defaultSettings,
+  type BayId,
+  type GameSettings,
+  type HitboxName,
+  type PeekStyle,
+  type TargetMode,
+  type WeaponId,
+} from '../config';
+import type { WeaponPhase } from '../player/weapon';
+
+interface UICallbacks {
+  onStart: (settings: GameSettings) => void;
+  onSettings: (settings: GameSettings) => void;
+  onPanel: (open: boolean) => void;
+  onMode: (mode: TargetMode) => void;
+  onWeapon: (id: WeaponId) => void;
+  onBay: (id: BayId) => void;
+  onResetStats: () => void;
+  onMute: (muted: boolean) => void;
+  onPvpHost: (name: string) => void;
+  onPvpJoin: (code: string, name: string) => void;
+  onPvpLeave: () => void;
+}
+
+const element = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+const input = (id: string): HTMLInputElement => element<HTMLInputElement>(id);
+const formatTime = (ms: number): string => {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+};
+
+export class TrainingUI {
+  private started = false;
+  private panelOpen = false;
+  private settings = defaultSettings();
+  private hitTimer = 0;
+  private missTimer = 0;
+  private toastTimer = 0;
+  private readonly modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-mode]'));
+  private readonly bayButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-bay]'));
+
+  constructor(private readonly callbacks: UICallbacks) {
+    element('start-button').addEventListener('click', () => {
+      this.settings = defaultSettings();
+      const rawSens = Number(input('start-sens').value);
+      const rawZoom = Number(input('start-zoom').value);
+      this.settings.sensitivity = Number.isFinite(rawSens) && rawSens > 0 ? Math.min(20, Math.max(0.01, rawSens)) : 1;
+      this.settings.zoomSensitivityRatio = Number.isFinite(rawZoom) && rawZoom > 0 ? Math.min(3, Math.max(0.1, rawZoom)) : 1;
+      this.started = true;
+      element('boot').classList.add('hidden');
+      element('hud').classList.remove('hidden');
+      this.refreshSettings(this.settings);
+      this.callbacks.onStart(this.settings);
+    });
+    element('open-panel').addEventListener('click', () => this.setPanel(true));
+    element('close-panel').addEventListener('click', () => this.setPanel(false));
+    element('reset-stats').addEventListener('click', () => this.callbacks.onResetStats());
+    element('mute-button').addEventListener('click', () => this.toggleMute());
+    element<HTMLSelectElement>('weapon-select').addEventListener('change', () => {
+      this.callbacks.onWeapon(element<HTMLSelectElement>('weapon-select').value as WeaponId);
+    });
+    element<HTMLSelectElement>('peek-style').addEventListener('change', () => {
+      this.settings.peekStyle = element<HTMLSelectElement>('peek-style').value as PeekStyle;
+      this.callbacks.onSettings(this.settings);
+    });
+    for (const button of this.modeButtons) {
+      button.addEventListener('click', () => this.callbacks.onMode(button.dataset.mode as TargetMode));
+    }
+    for (const button of this.bayButtons) {
+      button.addEventListener('click', () => this.callbacks.onBay(button.dataset.bay as BayId));
+    }
+    const bindRange = (id: string, output: string, format: (value: number) => string, update: (value: number) => void): void => {
+      const control = input(id);
+      control.addEventListener('input', () => {
+        const value = Number(control.value);
+        element(output).textContent = format(value);
+        update(value);
+        this.callbacks.onSettings(this.settings);
+      });
+    };
+    bindRange('panel-sens', 'sens-value', (v) => v.toFixed(2), (v) => this.settings.sensitivity = v);
+    bindRange('panel-zoom', 'zoom-value', (v) => v.toFixed(2), (v) => this.settings.zoomSensitivityRatio = v);
+    bindRange('panel-speed', 'speed-value', (v) => `${v} u/s`, (v) => this.settings.moveSpeed = v);
+    bindRange('panel-range', 'range-value', (v) => `${v} u`, (v) => this.settings.moveRange = v);
+    for (const mode of TARGET_MODES) {
+      input(`toggle-${mode}`).addEventListener('change', () => {
+        this.settings.groups[mode].enabled = input(`toggle-${mode}`).checked;
+        this.callbacks.onSettings(this.settings);
+      });
+      bindRange(`count-${mode}`, `count-${mode}-value`, (v) => String(v), (v) => this.settings.groups[mode].count = v);
+    }
+    input('infinite-ammo').addEventListener('change', () => {
+      this.settings.infiniteAmmo = input('infinite-ammo').checked;
+      this.callbacks.onSettings(this.settings);
+    });
+    const armorToggle = document.getElementById('armor-toggle') as HTMLInputElement | null;
+    if (armorToggle) {
+      armorToggle.addEventListener('change', () => {
+        this.settings.targetArmor = armorToggle.checked;
+        this.callbacks.onSettings(this.settings);
+        this.toast(this.settings.targetArmor ? '目標頭盔護甲：開啟' : '目標頭盔護甲：關閉');
+      });
+    }
+    element<HTMLSelectElement>('tick-rate').addEventListener('change', () => {
+      this.settings.tickRate = Number(element<HTMLSelectElement>('tick-rate').value);
+      this.refreshSettings(this.settings);
+      this.callbacks.onSettings(this.settings);
+      this.toast(`世界 tick：${this.settings.tickRate} Hz`);
+    });
+    input('subtick-toggle').addEventListener('change', () => {
+      this.settings.subtick = input('subtick-toggle').checked;
+      this.callbacks.onSettings(this.settings);
+      this.toast(this.settings.subtick ? 'Subtick 已開啟：輸入在精確時刻結算' : 'Subtick 已關閉：輸入量化至世界 tick');
+    });
+    const pvpHost = document.getElementById('pvp-host');
+    const pvpJoin = document.getElementById('pvp-join');
+    const pvpLeave = document.getElementById('pvp-leave');
+    pvpHost?.addEventListener('click', () => this.callbacks.onPvpHost(input('pvp-name').value));
+    pvpJoin?.addEventListener('click', () => this.callbacks.onPvpJoin(input('pvp-code').value, input('pvp-name').value));
+    pvpLeave?.addEventListener('click', () => this.callbacks.onPvpLeave());
+  }
+
+  get isPanelOpen(): boolean {
+    return this.panelOpen;
+  }
+
+  togglePanel(): void {
+    this.setPanel(!this.panelOpen);
+  }
+
+  setLocked(locked: boolean): void {
+    element('start-hint').classList.toggle('hidden', !this.started || locked || this.panelOpen);
+  }
+
+  showLockError(message: string): void {
+    const hint = element('start-hint');
+    hint.textContent = `滑鼠鎖定失敗：${message}。請用 Chrome/Edge 開啟 http://localhost:5173`;
+    hint.classList.remove('hidden');
+  }
+
+  setScope(amount: number, blurPx = 0): void {
+    element('scope').classList.toggle('hidden', amount < 0.5);
+    const crosshair = element('crosshair');
+    crosshair.classList.toggle('scoped', amount > 0.5);
+    crosshair.style.setProperty('--scope-blur', `${blurPx.toFixed(2)}px`);
+  }
+
+  showShot(result: { damage: number; killed: boolean; part: HitboxName }): void {
+    const marker = element('hitmarker');
+    marker.classList.toggle('kill', result.killed);
+    marker.classList.add('show');
+    window.clearTimeout(this.hitTimer);
+    this.hitTimer = window.setTimeout(() => marker.classList.remove('show'), 130);
+    const feed = element('damage-feed');
+    const number = document.createElement('span');
+    number.className = `damage-number${result.part.startsWith('leg') ? ' leg' : ''}${result.part === 'head' ? ' head' : ''}`;
+    number.textContent = `${result.killed ? 'KILL ' : ''}${result.damage}${result.part === 'head' ? ' HS' : ''}`;
+    feed.appendChild(number);
+    window.setTimeout(() => number.remove(), 700);
+  }
+
+  showMiss(): void {
+    const crosshair = element('crosshair');
+    crosshair.classList.add('miss');
+    window.clearTimeout(this.missTimer);
+    this.missTimer = window.setTimeout(() => crosshair.classList.remove('miss'), 110);
+  }
+
+  update(data: {
+    ammo: number; reserve: number; phase: WeaponPhase; speed: number;
+    accurate: boolean; crouching: boolean; walking: boolean; grounded: boolean; spreadDeg: number;
+    label: string; calibre: string;
+    kills: number; shots: number; hits: number; score: number; streak: number; bestStreak: number;
+    reactionLast: number | null; reactionBest: number | null; sessionMs: number; boltProgress: number;
+    groups: GameSettings['groups']; modeKills: Record<TargetMode, number>;
+  }): void {
+    element('ammo-mag').textContent = String(data.ammo);
+    element('ammo-reserve').textContent = this.settings.infiniteAmmo ? '∞' : String(data.reserve);
+    element('weapon-icon').textContent = data.label;
+    element('ammo-calibre').textContent = data.calibre;
+    element('weapon-state').textContent =
+      data.phase === 'DEPLOY' ? `切槍 ${Math.round(data.boltProgress * 100)}%` :
+      data.phase === 'BOLT' ? `拉栓 ${Math.round(data.boltProgress * 100)}%` :
+      data.phase === 'RELOAD' ? '換彈中' :
+      data.phase === 'EMPTY' ? '彈匣空' : 'READY';
+
+    const movement = element('movement-state');
+    const stance = !data.grounded ? '跳躍中' : data.crouching ? '蹲下' : data.walking ? '靜步' : data.accurate ? '精準' : '移動中';
+    movement.textContent = data.accurate ? `${stance} · 可射擊` : `${stance} · ${Math.round(data.speed)} u/s`;
+    movement.classList.toggle('stopped', data.accurate);
+
+    element('stat-kills').textContent = String(data.kills);
+    element('stat-shots').textContent = String(data.shots);
+    element('stat-accuracy').textContent = data.shots ? `${Math.round(data.hits / data.shots * 100)}%` : '—';
+    element('stat-reaction').textContent = data.reactionLast === null ? '—' : `${Math.round(data.reactionLast)}ms`;
+    element('stat-best').textContent = data.reactionBest === null ? '—' : `${Math.round(data.reactionBest)}ms`;
+    element('stat-score').textContent = String(data.score);
+    element('stat-streak').textContent = String(data.streak);
+    element('session-time').textContent = formatTime(data.sessionMs);
+    for (const mode of TARGET_MODES) element(`kills-${mode}`).textContent = String(data.modeKills[mode]);
+
+    const crosshair = element('crosshair');
+    crosshair.classList.toggle('inaccurate', !data.accurate);
+    const dynamicGap = Math.min(18, Math.max(0, (data.spreadDeg - 0.15) * 4.2));
+    crosshair.style.setProperty('--gap', `${dynamicGap.toFixed(1)}px`);
+
+    for (const button of this.modeButtons) {
+      button.classList.toggle('active', data.groups[button.dataset.mode as TargetMode].enabled);
+    }
+  }
+
+  refreshSettings(settings: GameSettings): void {
+    this.settings = settings;
+    input('panel-sens').value = String(settings.sensitivity);
+    input('panel-zoom').value = String(settings.zoomSensitivityRatio);
+    input('panel-speed').value = String(settings.moveSpeed);
+    input('panel-range').value = String(settings.moveRange);
+    element('sens-value').textContent = settings.sensitivity.toFixed(2);
+    element('zoom-value').textContent = settings.zoomSensitivityRatio.toFixed(2);
+    element('speed-value').textContent = `${settings.moveSpeed} u/s`;
+    element('range-value').textContent = `${settings.moveRange} u`;
+    element<HTMLSelectElement>('peek-style').value = settings.peekStyle;
+    for (const mode of TARGET_MODES) {
+      input(`toggle-${mode}`).checked = settings.groups[mode].enabled;
+      input(`count-${mode}`).value = String(settings.groups[mode].count);
+      element(`count-${mode}-value`).textContent = String(settings.groups[mode].count);
+    }
+    input('infinite-ammo').checked = settings.infiniteAmmo;
+    const armorToggle = document.getElementById('armor-toggle') as HTMLInputElement | null;
+    if (armorToggle) armorToggle.checked = settings.targetArmor;
+    element<HTMLSelectElement>('tick-rate').value = String(settings.tickRate);
+    const tickLabel = document.querySelector<HTMLElement>('.panel footer span');
+    if (tickLabel) tickLabel.textContent = `${settings.tickRate} TICK WORLD`;
+    input('subtick-toggle').checked = settings.subtick;
+  }
+
+  toggleMute(): void {
+    this.setMuted(element('mute-button').getAttribute('aria-pressed') !== 'true');
+  }
+
+  setMuted(muted: boolean): void {
+    const button = element('mute-button');
+    button.setAttribute('aria-pressed', String(muted));
+    button.textContent = muted ? '音效：關' : '音效：開';
+    this.callbacks.onMute(muted);
+  }
+
+  setWeapon(id: WeaponId): void {
+    element<HTMLSelectElement>('weapon-select').value = id;
+  }
+
+  setBay(id: BayId): void {
+    for (const button of this.bayButtons) {
+      button.classList.toggle('active', button.dataset.bay === id);
+    }
+  }
+
+  setPvpStatus(mode: 'offline' | 'connecting' | 'host' | 'client', text: string, roomCode: string): void {
+    const status = document.getElementById('pvp-status');
+    const leaveBtn = document.getElementById('pvp-leave');
+    const hostBtn = document.getElementById('pvp-host');
+    const joinBtn = document.getElementById('pvp-join');
+    const codeInput = document.getElementById('pvp-code') as HTMLInputElement | null;
+    if (status) status.textContent = text;
+    const activeRoom = mode === 'host' || mode === 'client' || mode === 'connecting';
+    leaveBtn?.classList.toggle('hidden', !activeRoom);
+    hostBtn?.classList.toggle('hidden', activeRoom);
+    joinBtn?.classList.toggle('hidden', activeRoom);
+    if (roomCode && codeInput && mode === 'host') codeInput.value = roomCode;
+  }
+
+  toast(message: string): void {
+    const toast = element('toast');
+    toast.textContent = message;
+    toast.classList.remove('hidden', 'show');
+    // Force reflow so the CSS animation restarts cleanly every time
+    void toast.offsetWidth;
+    toast.classList.add('show');
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      toast.classList.add('hidden');
+      toast.classList.remove('show');
+    }, 1800);
+  }
+
+  private setPanel(open: boolean): void {
+    this.panelOpen = open;
+    element('panel').classList.toggle('hidden', !open);
+    this.setLocked(false);
+    this.callbacks.onPanel(open);
+  }
+}
