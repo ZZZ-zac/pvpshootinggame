@@ -28,10 +28,11 @@ import { PvPNetwork } from './net/pvp';
 
 const app = document.getElementById('app')!;
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
@@ -39,14 +40,9 @@ app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const { colliders, coverMeshes } = createArena(scene);
+renderer.shadowMap.needsUpdate = true;
 const player = new Player(window.innerWidth / window.innerHeight, colliders);
-const weapons: Record<WeaponId, Weapon> = {
-  awp: new Weapon(WEAPONS.awp),
-  ak47: new Weapon(WEAPONS.ak47),
-  m4a1: new Weapon(WEAPONS.m4a1),
-  m4a4: new Weapon(WEAPONS.m4a4),
-  deagle: new Weapon(WEAPONS.deagle),
-};
+const weapons = Object.fromEntries(WEAPON_ORDER.map((id) => [id, new Weapon(WEAPONS[id])])) as Record<WeaponId, Weapon>;
 let weapon = weapons.awp;
 let fireHeld = false;
 const input = new InputManager(renderer.domElement);
@@ -55,18 +51,7 @@ const spawner = new TargetSpawner(scene);
 const audio = new TrainingAudio();
 const stats = { kills: 0, shots: 0, hits: 0, score: 0, streak: 0, bestStreak: 0 };
 const reactionTimes: number[] = [];
-const modeKills: Record<TargetMode, number> = {
-  fixed: 0,
-  moving: 0,
-  jumping: 0,
-  reaction: 0,
-  flick: 0,
-  track: 0,
-  peek: 0,
-  gap: 0,
-  elevation: 0,
-  battle: 0,
-};
+const modeKills = Object.fromEntries(TARGET_MODES.map((m) => [m, 0])) as Record<TargetMode, number>;
 let currentBay: BayId = 'main';
 let bestReaction = Number.POSITIVE_INFINITY;
 let sessionStart = 0;
@@ -107,28 +92,25 @@ const SHELL_SPECS: Record<WeaponId, { radius: number; length: number; color: num
   m4a4: { radius: 0.36, length: 2.4, color: 0xd4b24f, speedRight: 132, speedUp: 126, backSpeed: 32 },
   deagle: { radius: 0.6, length: 1.9, color: 0xe2be55, speedRight: 118, speedUp: 145, backSpeed: 40 },
 };
-const shellGeos: Record<WeaponId, THREE.CylinderGeometry> = {
-  awp: new THREE.CylinderGeometry(SHELL_SPECS.awp.radius, SHELL_SPECS.awp.radius, SHELL_SPECS.awp.length, 8),
-  ak47: new THREE.CylinderGeometry(SHELL_SPECS.ak47.radius, SHELL_SPECS.ak47.radius, SHELL_SPECS.ak47.length, 8),
-  m4a1: new THREE.CylinderGeometry(SHELL_SPECS.m4a1.radius, SHELL_SPECS.m4a1.radius, SHELL_SPECS.m4a1.length, 8),
-  m4a4: new THREE.CylinderGeometry(SHELL_SPECS.m4a4.radius, SHELL_SPECS.m4a4.radius, SHELL_SPECS.m4a4.length, 8),
-  deagle: new THREE.CylinderGeometry(SHELL_SPECS.deagle.radius, SHELL_SPECS.deagle.radius, SHELL_SPECS.deagle.length, 8),
-};
-const shellMats: Record<WeaponId, THREE.MeshStandardMaterial> = {
-  awp: new THREE.MeshStandardMaterial({ color: SHELL_SPECS.awp.color, metalness: 0.85, roughness: 0.28, transparent: true }),
-  ak47: new THREE.MeshStandardMaterial({ color: SHELL_SPECS.ak47.color, metalness: 0.85, roughness: 0.3, transparent: true }),
-  m4a1: new THREE.MeshStandardMaterial({ color: SHELL_SPECS.m4a1.color, metalness: 0.85, roughness: 0.28, transparent: true }),
-  m4a4: new THREE.MeshStandardMaterial({ color: SHELL_SPECS.m4a4.color, metalness: 0.85, roughness: 0.28, transparent: true }),
-  deagle: new THREE.MeshStandardMaterial({ color: SHELL_SPECS.deagle.color, metalness: 0.88, roughness: 0.24, transparent: true }),
-};
+const shellGeos = Object.fromEntries(
+  WEAPON_ORDER.map((id) => {
+    const { radius, length } = SHELL_SPECS[id];
+    return [id, new THREE.CylinderGeometry(radius, radius, length, 8)];
+  }),
+) as Record<WeaponId, THREE.CylinderGeometry>;
+const shellMats = Object.fromEntries(
+  WEAPON_ORDER.map((id) => [
+    id,
+    new THREE.MeshStandardMaterial({ color: SHELL_SPECS[id].color, metalness: 0.85, roughness: 0.28 }),
+  ]),
+) as Record<WeaponId, THREE.MeshStandardMaterial>;
 const muzzleLight = new THREE.PointLight(0xffcf7a, 0, 180);
 muzzleLight.position.set(16, -12, -55);
 player.camera.add(muzzleLight);
 
 const spawnShell = (id: WeaponId): void => {
   const spec = SHELL_SPECS[id];
-  const mat = shellMats[id].clone();
-  const mesh = new THREE.Mesh(shellGeos[id], mat);
+  const mesh = new THREE.Mesh(shellGeos[id], shellMats[id]);
   const origin = player.camera.getWorldPosition(new THREE.Vector3());
   const q = player.camera.quaternion;
   const portOffset = new THREE.Vector3(id === 'awp' ? 14 : 16, id === 'deagle' ? -13 : -14, id === 'awp' ? -24 : -26).applyQuaternion(q);
@@ -152,10 +134,9 @@ const spawnShell = (id: WeaponId): void => {
   );
   scene.add(mesh);
   shells.push({ mesh, vel, rotVel, radius: spec.radius, bounces: 0, expiresAt: nowMs() + 4500 });
-  while (shells.length > 45) {
+  while (shells.length > 30) {
     const old = shells.shift()!;
     scene.remove(old.mesh);
-    (old.mesh.material as THREE.Material).dispose();
   }
 };
 
@@ -555,7 +536,6 @@ const updateEffects = (now: number, dt: number): void => {
     const remaining = s.expiresAt - now;
     if (remaining <= 0) {
       scene.remove(s.mesh);
-      (s.mesh.material as THREE.Material).dispose();
       shells.splice(i, 1);
       continue;
     }
@@ -579,8 +559,7 @@ const updateEffects = (now: number, dt: number): void => {
         s.mesh.rotation.z = 0;
       }
     }
-    const mat = s.mesh.material as THREE.MeshStandardMaterial;
-    mat.opacity = remaining < 800 ? remaining / 800 : 1;
+    s.mesh.scale.setScalar(remaining < 800 ? Math.max(0.01, remaining / 800) : 1);
   }
 };
 

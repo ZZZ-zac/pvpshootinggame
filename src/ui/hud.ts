@@ -24,7 +24,21 @@ interface UICallbacks {
   onPvpLeave: () => void;
 }
 
-const element = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+const elCache = new Map<string, HTMLElement>();
+const textCache = new Map<string, string>();
+const element = <T extends HTMLElement>(id: string): T => {
+  let cached = elCache.get(id);
+  if (!cached) {
+    cached = document.getElementById(id)!;
+    elCache.set(id, cached);
+  }
+  return cached as T;
+};
+const setText = (id: string, value: string): void => {
+  if (textCache.get(id) === value) return;
+  textCache.set(id, value);
+  element(id).textContent = value;
+};
 const input = (id: string): HTMLInputElement => element<HTMLInputElement>(id);
 const formatTime = (ms: number): string => {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -176,34 +190,36 @@ export class TrainingUI {
     reactionLast: number | null; reactionBest: number | null; sessionMs: number; boltProgress: number;
     groups: GameSettings['groups']; modeKills: Record<TargetMode, number>; fps: number;
   }): void {
-    element('ammo-mag').textContent = String(data.ammo);
-    element('ammo-reserve').textContent = this.settings.infiniteAmmo ? '∞' : String(data.reserve);
-    element('weapon-icon').textContent = data.label;
-    element('ammo-calibre').textContent = data.calibre;
-    element('weapon-state').textContent =
+    setText('ammo-mag', String(data.ammo));
+    setText('ammo-reserve', this.settings.infiniteAmmo ? '∞' : String(data.reserve));
+    setText('weapon-icon', data.label);
+    setText('ammo-calibre', data.calibre);
+    setText(
+      'weapon-state',
       data.phase === 'DEPLOY' ? `切槍 ${Math.round(data.boltProgress * 100)}%` :
       data.phase === 'BOLT' ? `拉栓 ${Math.round(data.boltProgress * 100)}%` :
       data.phase === 'RELOAD' ? '換彈中' :
-      data.phase === 'EMPTY' ? '彈匣空' : 'READY';
+      data.phase === 'EMPTY' ? '彈匣空' : 'READY',
+    );
 
     const movement = element('movement-state');
     const stance = !data.grounded ? '跳躍中' : data.crouching ? '蹲下' : data.walking ? '靜步' : data.accurate ? '精準' : '移動中';
-    movement.textContent = data.accurate ? `${stance} · 可射擊` : `${stance} · ${Math.round(data.speed)} u/s`;
+    setText('movement-state', data.accurate ? `${stance} · 可射擊` : `${stance} · ${Math.round(data.speed)} u/s`);
     movement.classList.toggle('stopped', data.accurate);
 
-    element('stat-kills').textContent = String(data.kills);
-    element('stat-shots').textContent = String(data.shots);
-    element('stat-accuracy').textContent = data.shots ? `${Math.round(data.hits / data.shots * 100)}%` : '—';
-    element('stat-reaction').textContent = data.reactionLast === null ? '—' : `${Math.round(data.reactionLast)}ms`;
-    element('stat-best').textContent = data.reactionBest === null ? '—' : `${Math.round(data.reactionBest)}ms`;
-    element('stat-score').textContent = String(data.score);
-    element('stat-streak').textContent = String(data.streak);
-    element('session-time').textContent = formatTime(data.sessionMs);
+    setText('stat-kills', String(data.kills));
+    setText('stat-shots', String(data.shots));
+    setText('stat-accuracy', data.shots ? `${Math.round(data.hits / data.shots * 100)}%` : '—');
+    setText('stat-reaction', data.reactionLast === null ? '—' : `${Math.round(data.reactionLast)}ms`);
+    setText('stat-best', data.reactionBest === null ? '—' : `${Math.round(data.reactionBest)}ms`);
+    setText('stat-score', String(data.score));
+    setText('stat-streak', String(data.streak));
+    setText('session-time', formatTime(data.sessionMs));
     const fpsEl = element('stat-fps');
-    fpsEl.textContent = data.fps > 0 ? `${data.fps} FPS` : '— FPS';
+    setText('stat-fps', data.fps > 0 ? `${data.fps} FPS` : '— FPS');
     fpsEl.classList.toggle('fps-mid', data.fps > 0 && data.fps < 60 && data.fps >= 30);
     fpsEl.classList.toggle('fps-low', data.fps > 0 && data.fps < 30);
-    for (const mode of TARGET_MODES) element(`kills-${mode}`).textContent = String(data.modeKills[mode]);
+    for (const mode of TARGET_MODES) setText(`kills-${mode}`, String(data.modeKills[mode]));
 
     const crosshair = element('crosshair');
     crosshair.classList.toggle('inaccurate', !data.accurate);

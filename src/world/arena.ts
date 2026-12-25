@@ -38,6 +38,8 @@ const addBox = (
   mesh.position.set(...position);
   mesh.receiveShadow = true;
   mesh.castShadow = collider;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
   scene.add(mesh);
   if (!collider) return null;
   return {
@@ -92,6 +94,8 @@ export const createArena = (scene: THREE.Scene): ArenaResult => {
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(0, 0, -1600);
   ground.receiveShadow = true;
+  ground.matrixAutoUpdate = false;
+  ground.updateMatrix();
   scene.add(ground);
   coverMeshes.push(ground);
 
@@ -344,8 +348,8 @@ export const createArena = (scene: THREE.Scene): ArenaResult => {
   sun.target.position.set(1800, 0, -1400);
   scene.add(sun.target);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.bias = -0.0005;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.bias = -0.0008;
   sun.shadow.camera.left = -5200;
   sun.shadow.camera.right = 5400;
   sun.shadow.camera.top = 3400;
