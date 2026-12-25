@@ -676,12 +676,10 @@ export class PvPNetwork {
     drawNameplate(labelCanvas, name, 100, team);
     const labelTex = new THREE.CanvasTexture(labelCanvas);
     const sprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false, fog: false }),
+      new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: true }),
     );
     sprite.scale.set(52, 14, 1);
     sprite.position.set(0, 88, 0);
-    sprite.renderOrder = 999;
-    sprite.frustumCulled = false;
     group.add(sprite);
 
     const spawn = getTeamSpawn(team, 0);

@@ -156,24 +156,40 @@ export const buildPvpArena = (
     }
   };
 
-  /** Smooth walkable staircase along Z (+16 u rise per step <= CS2.stepHeight = 18). */
-  const addStairsZ = (
+  /** Smooth walkable sloped ramp along Z (replaces stepped stairs). */
+  const addRampZ = (
     x: number,
-    stairW: number,
+    rampW: number,
     baseY: number,
     topY: number,
     zTop: number,
     dirToBottom: 1 | -1,
-    tread = 32,
+    run = 256,
   ): void => {
-    const steps = Math.round((topY - baseY) / 16) - 1;
-    for (let i = 0; i < steps; i++) {
-      const stepTop = baseY + (i + 1) * 16;
-      const stepH = stepTop - baseY;
-      const distIdx = steps - i; // closest step to top deck is highest
-      const zCenter = zTop + dirToBottom * ((distIdx - 0.5) * tread);
-      addBox([stairW, stepH, tread], [x, baseY + stepH / 2, zCenter], stepMat, true, false);
-    }
+    const rise = topY - baseY;
+    const zBottom = zTop + dirToBottom * run;
+    const midZ = (zTop + zBottom) / 2;
+    const midY = (baseY + topY) / 2;
+    const len = Math.hypot(run, rise);
+    const thick = 10;
+    const angle = dirToBottom * Math.atan2(rise, run);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(rampW, thick, len), stepMat);
+    mesh.position.set(x, midY - (thick / 2) * Math.cos(angle), midZ - (thick / 2) * Math.sin(angle));
+    mesh.rotation.x = angle;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    scene.add(mesh);
+    coverMeshes.push(mesh);
+    colliders.push({
+      minX: x - rampW / 2,
+      maxX: x + rampW / 2,
+      minY: baseY,
+      maxY: topY,
+      minZ: Math.min(zTop, zBottom),
+      maxZ: Math.max(zTop, zBottom),
+      slopeZ: { z0: zBottom, y0: baseY, z1: zTop, y1: topY },
+    });
   };
 
   // ---- Ground floor slab & outer perimeter ----
@@ -279,11 +295,11 @@ export const buildPvpArena = (
   // Central Skybridge (X: 7260..8340, Z: -980..-620)
   addBox([1080, f1Thick, 360], [cx, f1CenterY, cz], upperFloorMat, true, false);
 
-  // 4 symmetric smooth staircases: Ground (0) -> Floor 1 (144)
-  addStairsZ(6830, 140, 0, f1Top, 100, 1, 32); // SW
-  addStairsZ(6830, 140, 0, f1Top, -1700, -1, 32); // NW
-  addStairsZ(8770, 140, 0, f1Top, 100, 1, 32); // SE
-  addStairsZ(8770, 140, 0, f1Top, -1700, -1, 32); // NE
+  // 4 symmetric smooth ramps: Ground (0) -> Floor 1 (144)
+  addRampZ(6830, 140, 0, f1Top, 100, 1, 256); // SW
+  addRampZ(6830, 140, 0, f1Top, -1700, -1, 256); // NW
+  addRampZ(8770, 140, 0, f1Top, 100, 1, 256); // SE
+  addRampZ(8770, 140, 0, f1Top, -1700, -1, 256); // NE
 
   // Floor 1 windowed walls overlooking courtyard (West & East balconies)
   const balconyWindows = [
@@ -330,9 +346,9 @@ export const buildPvpArena = (
   // East Tower Deck (X: 8420..8976, Z: -1020..-580)
   addBox([556, f2Thick, 440], [8698, f2CenterY, -800], towerFloorMat, true, false);
 
-  // Smooth stairs from Floor 1 (144) -> Floor 2 (288)
-  addStairsZ(6730, 128, f1Top, f2Top, -580, 1, 32); // West tower stairs
-  addStairsZ(8870, 128, f1Top, f2Top, -580, 1, 32); // East tower stairs
+  // Smooth ramps from Floor 1 (144) -> Floor 2 (288)
+  addRampZ(6730, 128, f1Top, f2Top, -580, 1, 256); // West tower ramp
+  addRampZ(8870, 128, f1Top, f2Top, -580, 1, 256); // East tower ramp
 
   // West Tower framed sniper windows (inner + N/S faces)
   addWindowWallZ(-1020, -580, 7168, f2Top, 118, 20, [

@@ -269,6 +269,10 @@ const resetStats = (): void => {
 };
 
 const switchBay = (id: BayId): void => {
+  if (pvp.connected && id !== 'pvp') {
+    ui.toast('PvP 對戰中無法切換地圖（請先離開房間）');
+    return;
+  }
   const bay = BAYS.find((b) => b.id === id);
   if (!bay) return;
   currentBay = bay.id;
@@ -279,6 +283,10 @@ const switchBay = (id: BayId): void => {
 };
 
 const cycleBay = (): void => {
+  if (pvp.connected) {
+    ui.toast('PvP 對戰中無法切換地圖（請先離開房間）');
+    return;
+  }
   const idx = BAYS.findIndex((b) => b.id === currentBay);
   const next = BAYS[(idx + 1) % BAYS.length];
   switchBay(next.id);
@@ -727,6 +735,7 @@ const render = (alpha: number): void => {
     groups: settings.groups,
     modeKills,
     fps: currentFps,
+    hp: pvp.connected ? pvp.localHp : 100,
   });
   renderer.render(scene, player.camera);
 };

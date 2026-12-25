@@ -7,7 +7,15 @@ export interface Collider {
   maxY: number;
   minZ: number;
   maxZ: number;
+  slopeZ?: { z0: number; y0: number; z1: number; y1: number };
 }
+
+const colliderTopAt = (box: Collider, z: number): number => {
+  if (!box.slopeZ) return box.maxY;
+  const { z0, y0, z1, y1 } = box.slopeZ;
+  const t = Math.max(0, Math.min(1, (z - z0) / (z1 - z0)));
+  return y0 + (y1 - y0) * t;
+};
 
 export interface MotionState {
   position: { x: number; y: number; z: number };
@@ -27,7 +35,8 @@ const horizontalOverlap = (state: MotionState, box: Collider): boolean => {
 
 const verticalOverlap = (state: MotionState, box: Collider, height = currentHeight(state)): boolean => {
   const feet = state.position.y - state.eyeHeight;
-  return feet < box.maxY - 0.01 && feet + height > box.minY + 0.01;
+  const top = colliderTopAt(box, state.position.z);
+  return feet < top - 0.01 && feet + height > box.minY + 0.01;
 };
 
 const canStandUp = (state: MotionState, colliders: Collider[]): boolean => {
@@ -75,16 +84,18 @@ const applyFriction = (state: MotionState, dt: number): void => {
 const hasHeadroom = (state: MotionState, feetY: number, height: number, colliders: Collider[]): boolean => {
   for (const other of colliders) {
     if (!horizontalOverlap(state, other)) continue;
-    if (feetY < other.maxY - 0.01 && feetY + height > other.minY + 0.01) return false;
+    const top = colliderTopAt(other, state.position.z);
+    if (feetY < top - 0.01 && feetY + height > other.minY + 0.01) return false;
   }
   return true;
 };
 
 const tryStepUp = (state: MotionState, box: Collider, startFeet: number, height: number, colliders: Collider[]): boolean => {
-  const stepRise = box.maxY - startFeet;
+  const targetTop = colliderTopAt(box, state.position.z);
+  const stepRise = targetTop - startFeet;
   if (stepRise <= 0 || stepRise > CS2.stepHeight) return false;
-  if (!hasHeadroom(state, box.maxY, height, colliders)) return false;
-  state.position.y = Math.max(state.position.y, box.maxY + state.eyeHeight);
+  if (!hasHeadroom(state, targetTop, height, colliders)) return false;
+  state.position.y = Math.max(state.position.y, targetTop + state.eyeHeight);
   return true;
 };
 
@@ -115,10 +126,12 @@ const moveWithCollisions = (state: MotionState, dx: number, dy: number, dz: numb
   state.grounded = false;
   for (const box of colliders) {
     if (!horizontalOverlap(state, box)) continue;
+    const top = colliderTopAt(box, p.z);
     const feet = p.y - state.eyeHeight;
     const head = feet + height;
-    if (dy <= 0 && feet <= box.maxY && head > box.minY) {
-      p.y = box.maxY + state.eyeHeight;
+    const snapDown = box.slopeZ && wasGrounded && dy <= 0 && feet > top && feet - top <= CS2.stepHeight;
+    if ((dy <= 0 && feet <= top && head > box.minY) || snapDown) {
+      p.y = top + state.eyeHeight;
       state.velocity.y = 0;
       state.grounded = true;
     } else if (dy > 0 && head >= box.minY && feet < box.minY) {

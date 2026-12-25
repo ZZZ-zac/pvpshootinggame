@@ -188,8 +188,17 @@ export class TrainingUI {
     label: string; calibre: string;
     kills: number; shots: number; hits: number; score: number; streak: number; bestStreak: number;
     reactionLast: number | null; reactionBest: number | null; sessionMs: number; boltProgress: number;
-    groups: GameSettings['groups']; modeKills: Record<TargetMode, number>; fps: number;
+    groups: GameSettings['groups']; modeKills: Record<TargetMode, number>; fps: number; hp: number;
   }): void {
+    const hp = Math.max(0, Math.min(100, Math.round(data.hp)));
+    const hpVal = element('hp-value');
+    const hpFill = element('hp-bar-fill');
+    setText('hp-value', String(hp));
+    hpVal.classList.toggle('hp-mid', hp > 25 && hp <= 50);
+    hpVal.classList.toggle('hp-low', hp <= 25);
+    hpFill.style.width = `${hp}%`;
+    hpFill.classList.toggle('hp-mid', hp > 25 && hp <= 50);
+    hpFill.classList.toggle('hp-low', hp <= 25);
     setText('ammo-mag', String(data.ammo));
     setText('ammo-reserve', this.settings.infiniteAmmo ? '∞' : String(data.reserve));
     setText('weapon-icon', data.label);
