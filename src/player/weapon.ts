@@ -100,7 +100,7 @@ export class Weapon {
 
   fire(): boolean {
     if (!this.canFire) return false;
-    this.ammo--;
+    if (!this.def.melee) this.ammo--;
     this.cycleRemaining = this.def.cycleTime;
     this.activeCycleTime = this.def.cycleTime;
     this.singlePenaltyApplied = false;

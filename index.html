@@ -47,6 +47,10 @@
       <div id="crosshair" class="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div id="hitmarker" class="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div id="damage-feed" class="damage-feed"></div>
+      <div id="katana-charge" class="katana-charge hidden" aria-label="劍氣蓄力進度">
+        <div class="katana-charge-head"><span id="katana-charge-label">劍氣蓄力</span><strong id="katana-charge-pct">0%</strong></div>
+        <div class="katana-charge-track"><i id="katana-charge-fill"></i></div>
+      </div>
       <div class="hud-bottom">
         <div class="hp-status" id="hp-status">
           <div class="hp-row"><span class="hp-label">HP</span><strong id="hp-value">100</strong></div>
@@ -107,7 +111,7 @@
             <option value="m4a1">M4A1-S — 全自動（射程 1500u）</option>
             <option value="m4a4">M4A4 — 全自動（667 RPM · 射程 1500u）</option>
             <option value="deagle">Desert Eagle — 半自動</option>
-            <option value="karambit">Karambit — 藍鋼爪刀（切刀旋轉）</option>
+            <option value="katana">Katana — 武士刀（拔刀切換動畫）</option>
           </select></label>
           <p class="hint">按 <kbd>Q</kbd> 循環切換武器；步槍可按住左鍵連發。</p>
         </section>

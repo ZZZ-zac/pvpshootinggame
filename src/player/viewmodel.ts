@@ -12,7 +12,8 @@ export interface GunModel {
   chargingHandle?: THREE.Object3D;
   chargingRestZ?: number;
   hammer?: THREE.Object3D;
-  spinPivot?: THREE.Object3D;
+  knifeHand?: THREE.Group;
+  bladePivot?: THREE.Group;
   leftHand?: THREE.Group;
   muzzleFlash?: THREE.Group;
   suppressed?: boolean;
@@ -445,233 +446,144 @@ const buildDeagle = (): GunModel => {
   return withMag(g, mag, { slide, slideRestZ: slide.position.z, hammer, muzzleFlash });
 };
 
-// Procedural glossy Sapphire Doppler metallic texture (deep cobalt, royal blue, violet & icy-cyan wisps)
-const makeSapphireTexture = (): THREE.CanvasTexture => {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-
-  const base = ctx.createLinearGradient(0, 0, size, size);
-  base.addColorStop(0, '#0c1d9e');
-  base.addColorStop(0.28, '#284cff');
-  base.addColorStop(0.55, '#6a48ff');
-  base.addColorStop(0.78, '#8ecaff');
-  base.addColorStop(1, '#1227b8');
-  ctx.fillStyle = base;
-  ctx.fillRect(0, 0, size, size);
-
-  // Soft swirling marble clouds
-  for (let i = 0; i < 42; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const r = 18 + Math.random() * 58;
-    const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
-    const pick = i % 4;
-    if (pick === 0) {
-      grad.addColorStop(0, 'rgba(215, 240, 255, 0.55)');
-      grad.addColorStop(1, 'rgba(130, 195, 255, 0)');
-    } else if (pick === 1) {
-      grad.addColorStop(0, 'rgba(128, 72, 255, 0.48)');
-      grad.addColorStop(1, 'rgba(70, 30, 190, 0)');
-    } else if (pick === 2) {
-      grad.addColorStop(0, 'rgba(20, 68, 255, 0.55)');
-      grad.addColorStop(1, 'rgba(10, 24, 130, 0)');
-    } else {
-      grad.addColorStop(0, 'rgba(8, 12, 72, 0.45)');
-      grad.addColorStop(1, 'rgba(8, 12, 72, 0)');
-    }
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Subtle diagonal crystalline streaks for a true Doppler sheen
-  ctx.strokeStyle = 'rgba(225, 246, 255, 0.28)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 16; i++) {
-    const sx = Math.random() * size;
-    const sy = Math.random() * size;
-    ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.quadraticCurveTo(sx + (Math.random() - 0.5) * 90, sy + (Math.random() - 0.5) * 90, sx + (Math.random() - 0.5) * 140, sy + (Math.random() - 0.5) * 140);
-    ctx.stroke();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  return tex;
-};
-
-// ---- Karambit | Doppler Sapphire (matches reference silhouette & spins horizontally) ----
-const buildKarambit = (): GunModel => {
-  const sapphireTex = makeSapphireTexture();
-  const sapphireBlade = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: sapphireTex,
-    emissive: 0x162fa8,
-    emissiveMap: sapphireTex,
-    emissiveIntensity: 0.42,
-    metalness: 0.9,
-    roughness: 0.12,
+// ---- Katana (武士刀) — curved steel blade, gold tsuba, crimson-wrapped tsuka & gloved right hand ----
+const buildKatana = (): GunModel => {
+  const bladeMat = new THREE.MeshStandardMaterial({
+    color: 0xd4dce3,
+    roughness: 0.16,
+    metalness: 0.94,
   });
-  const sapphireEdge = new THREE.MeshStandardMaterial({
-    color: 0xdff2ff,
-    emissive: 0x4ca4ff,
-    emissiveIntensity: 0.45,
-    metalness: 0.96,
+  const muneMat = new THREE.MeshStandardMaterial({
+    color: 0x5c6670,
+    roughness: 0.34,
+    metalness: 0.85,
+  });
+  const haMat = new THREE.MeshStandardMaterial({
+    color: 0xf4f9ff,
+    emissive: 0x5a7fa3,
+    emissiveIntensity: 0.25,
     roughness: 0.08,
+    metalness: 0.98,
   });
-  const handleMat = new THREE.MeshStandardMaterial({
-    color: 0x43484d,
-    roughness: 0.78,
-    metalness: 0.12,
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xc9a246,
+    roughness: 0.28,
+    metalness: 0.88,
   });
-  const handleGrooveMat = new THREE.MeshStandardMaterial({
-    color: 0x2e3236,
-    roughness: 0.85,
-    metalness: 0.1,
+  const tsubaMat = new THREE.MeshStandardMaterial({
+    color: 0x2a241d,
+    roughness: 0.42,
+    metalness: 0.78,
   });
-  const redPinMat = new THREE.MeshStandardMaterial({
-    color: 0xd93838,
-    emissive: 0x5c0f0f,
-    emissiveIntensity: 0.35,
-    roughness: 0.35,
-    metalness: 0.4,
+  const itoMat = new THREE.MeshStandardMaterial({
+    color: 0x6b1822, // deep crimson tsuka-ito cord wrap
+    roughness: 0.84,
+    metalness: 0.08,
+  });
+  const samegawaMat = new THREE.MeshStandardMaterial({
+    color: 0xe2dcd0, // pale ray-skin diamonds underneath wrap
+    roughness: 0.65,
+    metalness: 0.04,
   });
 
   const g = new THREE.Group();
-  // Pivot at finger ring center so rotating spinPivot.rotation.y spins HORIZONTALLY
-  const spinPivot = new THREE.Group();
-  spinPivot.position.set(0, -1.5, 4);
-  g.add(spinPivot);
+  const bladePivot = new THREE.Group();
+  g.add(bladePivot);
 
-  // Inner knife mesh group oriented in XY-plane first, then rotated to face forward along -Z
-  const knife = new THREE.Group();
-  // Map local +X (pommel->blade) to forward (-Z), local +Y up, thinness along X
-  knife.rotation.y = Math.PI / 2;
-  // Center finger ring at origin (0, 0, 0) in knife coordinates
-  spinPivot.add(knife);
+  // Build katana along -Z (handle at +Z, long gently curving blade forward to -Z)
+  const sword = new THREE.Group();
+  bladePivot.add(sword);
 
-  // 1) Sapphire Doppler finger ring at pommel (0, 0) with pointed outer notch
-  const ringShape = new THREE.Shape();
-  ringShape.absarc(0, 0, 2.75, 0, Math.PI * 2, false);
-  const ringHole = new THREE.Path();
-  ringHole.absarc(0, 0, 2.0, 0, Math.PI * 2, true);
-  ringShape.holes.push(ringHole);
-  const ringGeo = new THREE.ExtrudeGeometry(ringShape, {
-    depth: 1.0,
-    bevelEnabled: true,
-    bevelThickness: 0.14,
-    bevelSize: 0.12,
-    bevelSegments: 2,
-    curveSegments: 24,
-  });
-  ringGeo.translate(0, 0, -0.5);
-  const ringMesh = new THREE.Mesh(ringGeo, sapphireBlade);
-  knife.add(ringMesh);
-
-  // Small pointed tang spike at bottom-rear of the finger ring (matches reference)
-  const tangShape = new THREE.Shape();
-  tangShape.moveTo(-2.5, -0.9);
-  tangShape.lineTo(-2.55, -2.55);
-  tangShape.lineTo(-1.1, -2.15);
-  tangShape.closePath();
-  const tangGeo = new THREE.ExtrudeGeometry(tangShape, { depth: 0.8, bevelEnabled: false });
-  tangGeo.translate(0, 0, -0.4);
-  knife.add(new THREE.Mesh(tangGeo, sapphireBlade));
-
-  // 2) Sculpted dark-grey polymer handle with 3 deep ergonomic finger grooves
-  const handleShape = new THREE.Shape();
-  // Start near rear top above finger ring
-  handleShape.moveTo(-1.6, 2.25);
-  // Sweeping arched backstrap forward toward bolster
-  handleShape.bezierCurveTo(1.8, 5.2, 5.6, 9.2, 9.2, 11.4);
-  handleShape.lineTo(10.6, 10.6); // angled bolster top
-  // Front bolster lip curving into guard
-  handleShape.quadraticCurveTo(11.3, 8.2, 12.1, 6.2);
-  handleShape.quadraticCurveTo(10.8, 5.2, 9.8, 6.3);
-  // Finger groove 1 (index finger)
-  handleShape.bezierCurveTo(8.5, 7.6, 6.4, 7.3, 5.9, 5.6);
-  // Finger groove 2 (middle finger)
-  handleShape.bezierCurveTo(4.7, 5.5, 3.2, 4.7, 3.0, 3.3);
-  // Finger groove 3 (ring finger)
-  handleShape.bezierCurveTo(1.9, 3.2, 0.7, 2.4, 0.5, 1.3);
-  // Join back into top of finger ring
-  handleShape.quadraticCurveTo(-0.3, 2.0, -1.6, 2.25);
-
-  const handleGeo = new THREE.ExtrudeGeometry(handleShape, {
-    depth: 1.55,
-    bevelEnabled: true,
-    bevelThickness: 0.24,
-    bevelSize: 0.16,
-    bevelSegments: 2,
-    curveSegments: 20,
-  });
-  handleGeo.translate(0, 0, -0.775);
-  knife.add(new THREE.Mesh(handleGeo, handleMat));
-
-  // Subtle recessed dark-grey grip texture panel & red pivot pin dot near bolster
-  const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 2.15, 10), redPinMat);
-  pin.rotation.x = Math.PI / 2;
-  pin.position.set(10.4, 9.25, 0);
-  knife.add(pin);
-
-  // Jimping notches along upper thumb spine & rear tail
-  for (let i = 0; i < 6; i++) {
-    const t = i / 5;
-    const jx = 7.4 + t * 2.1;
-    const jy = 10.6 + t * 1.1;
-    knife.add(box(0.32, 0.48, 1.65, handleGrooveMat, [jx, jy, 0], [0, 0, -0.52]));
+  // 1) Tsuka (handle): pale samegawa core + crimson tsuka-ito diamond wrap bands
+  sword.add(box(1.55, 2.35, 16.5, samegawaMat, [0, 0, 8.5]));
+  for (let i = 0; i < 8; i++) {
+    const z = 1.6 + i * 2.0;
+    sword.add(box(1.78, 2.52, 0.95, itoMat, [0, 0, z], [0, 0, 0.08]));
+    sword.add(box(1.72, 2.48, 0.45, itoMat, [0, 0, z + 0.95], [0, 0, -0.08]));
   }
-  for (let i = 0; i < 4; i++) {
-    const t = i / 3;
-    const jx = -1.35 + t * 1.2;
-    const jy = 2.6 + t * 1.65;
-    knife.add(box(0.34, 0.42, 1.65, handleGrooveMat, [jx, jy, 0], [0, 0, -0.65]));
-  }
+  // Kashira (gold pommel cap)
+  sword.add(box(1.9, 2.7, 1.4, goldMat, [0, 0, 17.2]));
+  sword.add(box(1.6, 2.3, 0.6, tsubaMat, [0, 0, 18.0]));
 
-  // 3) Smooth crescent Sapphire Doppler talon blade (ExtrudeGeometry)
+  // 2) Fuchi (collar), ornate Tsuba (handguard), and Habaki (brass blade collar)
+  sword.add(box(1.95, 2.8, 1.2, goldMat, [0, 0, 0.6]));
+  // Round-octagonal dark bronze tsuba with gold rim accent
+  const tsubaDisc = cyl(3.4, 3.4, 0.65, tsubaMat, [0, 0, -0.1], [Math.PI / 2, 0, 0], 10);
+  tsubaDisc.scale.set(0.82, 1, 1.05);
+  sword.add(tsubaDisc);
+  const tsubaRim = cyl(3.55, 3.55, 0.25, goldMat, [0, 0, -0.1], [Math.PI / 2, 0, 0], 10);
+  tsubaRim.scale.set(0.82, 1, 1.05);
+  sword.add(tsubaRim);
+  // Habaki collar gripping base of blade
+  sword.add(box(1.05, 2.35, 2.6, goldMat, [0, 0.1, -1.65]));
+
+  // 3) Curved steel Katana blade (ExtrudeGeometry in XY plane, rotated to extend along -Z)
   const bladeShape = new THREE.Shape();
-  // Start at upper bolster junction
-  bladeShape.moveTo(9.8, 10.5);
-  // Sweeping outer curved spine to razor tip
-  bladeShape.bezierCurveTo(15.2, 13.6, 22.8, 12.6, 27.6, 6.9);
-  // Razor-sharp inner concave edge returning to lower bolster
-  bladeShape.bezierCurveTo(22.2, 9.4, 15.8, 9.3, 11.4, 6.4);
-  bladeShape.quadraticCurveTo(10.4, 8.2, 9.8, 10.5);
+  // x maps to -Z (forward length), y maps to +Y (gentle upward sori curve)
+  bladeShape.moveTo(2.4, -0.95);
+  bladeShape.bezierCurveTo(18, -0.5, 36, 0.9, 52, 3.3);     // sharp leading edge (ha)
+  bladeShape.lineTo(54.8, 5.55);                             // kissaki razor tip
+  bladeShape.bezierCurveTo(40, 4.1, 20, 2.2, 2.4, 1.15);     // spine (mune)
+  bladeShape.closePath();
 
   const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
-    depth: 0.48,
+    depth: 0.42,
     bevelEnabled: true,
     bevelThickness: 0.14,
     bevelSize: 0.1,
     bevelSegments: 2,
     curveSegments: 28,
   });
-  bladeGeo.translate(0, 0, -0.24);
-  knife.add(new THREE.Mesh(bladeGeo, sapphireBlade));
+  bladeGeo.translate(0, 0, -0.21);
+  const bladeMesh = new THREE.Mesh(bladeGeo, bladeMat);
+  bladeMesh.rotation.y = Math.PI / 2;
+  sword.add(bladeMesh);
 
-  // Bright icy-cyan sharpened inner edge bevel highlight
-  const edgePts: THREE.Vector3[] = [];
-  const edgeCurve = new THREE.CubicBezierCurve(
-    new THREE.Vector2(27.5, 6.95),
-    new THREE.Vector2(22.1, 9.45),
-    new THREE.Vector2(15.8, 9.35),
-    new THREE.Vector2(11.45, 6.48),
+  // Dark brushed spine ridge (mune) along top curve
+  const munePts = new THREE.CubicBezierCurve3(
+    new THREE.Vector3(0, 1.18, -2.4),
+    new THREE.Vector3(0, 2.22, -20),
+    new THREE.Vector3(0, 4.12, -40),
+    new THREE.Vector3(0, 5.55, -54.8),
   );
-  for (const p of edgeCurve.getPoints(20)) edgePts.push(new THREE.Vector3(p.x, p.y, 0));
-  const edgeTube = new THREE.Mesh(
-    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edgePts), 22, 0.12, 6, false),
-    sapphireEdge,
-  );
-  knife.add(edgeTube);
+  sword.add(new THREE.Mesh(new THREE.TubeGeometry(munePts, 28, 0.22, 6, false), muneMat));
 
-  return { group: g, spinPivot, melee: true };
+  // Razor-bright polished edge highlight (ha / hamon)
+  const haPts = new THREE.CubicBezierCurve3(
+    new THREE.Vector3(0, -0.98, -2.4),
+    new THREE.Vector3(0, -0.52, -18),
+    new THREE.Vector3(0, 0.92, -36),
+    new THREE.Vector3(0, 3.32, -52),
+  );
+  sword.add(new THREE.Mesh(new THREE.TubeGeometry(haPts, 28, 0.14, 6, false), haMat));
+
+  // 4) Gloved tactical right hand gripping the tsuka solidly
+  const knifeHand = new THREE.Group();
+  knifeHand.position.set(0.4, -0.4, 6.2);
+  const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x263038, roughness: 0.86, metalness: 0.06 });
+  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x181b1e, roughness: 0.76, metalness: 0.14 });
+  const knuckleMat = new THREE.MeshStandardMaterial({ color: 0x3b4248, roughness: 0.5, metalness: 0.5 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xc99c7c, roughness: 0.72, metalness: 0.02 });
+
+  // Forearm sleeve angling back toward bottom-right
+  knifeHand.add(box(5.0, 4.6, 17, sleeveMat, [3.0, -3.4, 12.6], [0.18, 0.26, -0.16]));
+  // Wrist cuff & velcro strap
+  knifeHand.add(box(4.6, 4.0, 2.8, gloveMat, [1.5, -1.3, 5.2], [0.1, 0.14, -0.1]));
+  knifeHand.add(box(4.8, 0.95, 1.3, knuckleMat, [1.5, 0.65, 5.2], [0.1, 0.14, -0.1]));
+  // Palm wrapping around right side of tsuka
+  knifeHand.add(box(3.4, 4.2, 6.2, gloveMat, [1.45, 0.1, 0.4]));
+  knifeHand.add(box(1.1, 4.0, 4.4, knuckleMat, [3.0, 0.2, 0.4]));
+  // 4 curled fingers wrapping across the front/left of the tsuka
+  for (let i = 0; i < 4; i++) {
+    const fz = -2.0 + i * 1.45;
+    knifeHand.add(box(2.7, 1.05, 1.15, gloveMat, [-0.1, 1.45 - i * 0.08, fz], [0, 0, 0.18]));
+    knifeHand.add(box(1.1, 2.1, 1.0, skinMat, [-1.3, 0.4, fz], [0, 0, -0.15]));
+  }
+  // Opposing thumb bracing on the top-right near the tsuba
+  knifeHand.add(box(1.3, 2.6, 1.4, gloveMat, [-0.85, 1.9, -2.5], [-0.45, 0.15, 0.28]));
+  bladePivot.add(knifeHand);
+
+  return { group: g, bladePivot, knifeHand, melee: true };
 };
 
 const GUN_BUILDERS: Record<WeaponId, () => GunModel> = {
@@ -680,7 +592,7 @@ const GUN_BUILDERS: Record<WeaponId, () => GunModel> = {
   m4a1: buildM4a1,
   m4a4: buildM4a4,
   deagle: buildDeagle,
-  karambit: buildKarambit,
+  katana: buildKatana,
 };
 
 // Stylized tactical gloved left hand used during reload animations

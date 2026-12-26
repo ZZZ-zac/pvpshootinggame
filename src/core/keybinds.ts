@@ -9,6 +9,7 @@ export type KeybindAction =
   | 'reload'
   | 'weapon'
   | 'knife'
+  | 'charge'
   | 'bay'
   | 'resetStats'
   | 'mute';
@@ -26,6 +27,7 @@ export const DEFAULT_KEYBINDS: Keybinds = {
   reload: 'KeyR',
   weapon: 'KeyQ',
   knife: 'KeyX',
+  charge: 'KeyE',
   bay: 'KeyG',
   resetStats: 'KeyF',
   mute: 'KeyM',
@@ -41,7 +43,8 @@ export const KEYBIND_LIST: Array<{ action: KeybindAction; label: string }> = [
   { action: 'jump', label: '跳躍' },
   { action: 'reload', label: '換彈' },
   { action: 'weapon', label: '切換武器' },
-  { action: 'knife', label: '快速切刀' },
+  { action: 'knife', label: '快速切刀（武士刀）' },
+  { action: 'charge', label: '劍氣蓄力（武士刀）' },
   { action: 'bay', label: '切換訓練區' },
   { action: 'resetStats', label: '重置統計' },
   { action: 'mute', label: '靜音' },

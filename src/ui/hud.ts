@@ -275,6 +275,7 @@ export class TrainingUI {
     kills: number; shots: number; hits: number; score: number; streak: number; bestStreak: number;
     reactionLast: number | null; reactionBest: number | null; sessionMs: number; boltProgress: number;
     groups: GameSettings['groups']; modeKills: Record<TargetMode, number>; fps: number; hp: number;
+    katanaCharge?: { visible: boolean; progress: number; ready: boolean };
   }): void {
     const hp = Math.max(0, Math.min(100, Math.round(data.hp)));
     const hpVal = element('hp-value');
@@ -323,6 +324,20 @@ export class TrainingUI {
 
     for (const button of this.modeButtons) {
       button.classList.toggle('active', data.groups[button.dataset.mode as TargetMode].enabled);
+    }
+
+    const chargeEl = element('katana-charge');
+    const charge = data.katanaCharge;
+    if (charge && charge.visible) {
+      chargeEl.classList.remove('hidden');
+      chargeEl.classList.toggle('ready', charge.ready);
+      const pct = Math.round(Math.min(1, Math.max(0, charge.progress)) * 100);
+      element('katana-charge-fill').style.width = `${pct}%`;
+      setText('katana-charge-label', charge.ready ? '拔刀斬就緒 · 按 LMB' : '劍氣蓄力中');
+      setText('katana-charge-pct', `${pct}%`);
+    } else {
+      chargeEl.classList.add('hidden');
+      chargeEl.classList.remove('ready');
     }
   }
 

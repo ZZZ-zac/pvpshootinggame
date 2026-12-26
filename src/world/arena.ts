@@ -286,8 +286,11 @@ export const createArena = (scene: THREE.Scene): ArenaResult => {
   const halfGap = MID_DOORS.gapWidth / 2;
   const leftDoorCenterX = MID_DOORS.centerX - halfGap - MID_DOORS.panelWidth / 2;
   const rightDoorCenterX = MID_DOORS.centerX + halfGap + MID_DOORS.panelWidth / 2;
-  pushSolid(addBox(scene, [MID_DOORS.panelWidth, MID_DOORS.wallHeight, MID_DOORS.wallDepth], [leftDoorCenterX, MID_DOORS.wallHeight / 2, MID_DOORS.wallZ], doorWood, true));
-  pushSolid(addBox(scene, [MID_DOORS.panelWidth, MID_DOORS.wallHeight, MID_DOORS.wallDepth], [rightDoorCenterX, MID_DOORS.wallHeight / 2, MID_DOORS.wallZ], doorWood, true));
+  // Wooden Mid Doors are solid for movement (colliders) but penetrable by bullets (excluded from coverMeshes)
+  const leftDoor = addBox(scene, [MID_DOORS.panelWidth, MID_DOORS.wallHeight, MID_DOORS.wallDepth], [leftDoorCenterX, MID_DOORS.wallHeight / 2, MID_DOORS.wallZ], doorWood, true);
+  const rightDoor = addBox(scene, [MID_DOORS.panelWidth, MID_DOORS.wallHeight, MID_DOORS.wallDepth], [rightDoorCenterX, MID_DOORS.wallHeight / 2, MID_DOORS.wallZ], doorWood, true);
+  if (leftDoor) colliders.push(leftDoor.collider);
+  if (rightDoor) colliders.push(rightDoor.collider);
   // Overhead door lintel spanning the 54u gap
   pushSolid(addBox(scene, [MID_DOORS.gapWidth + 8, 40, MID_DOORS.wallDepth + 4], [MID_DOORS.centerX, 180, MID_DOORS.wallZ], trimMat, true));
   // Vertical frame strips defining exact gap edges

@@ -5,6 +5,8 @@ export type InputEvent =
   | { type: 'key'; time: number; code: string; down: boolean }
   | { type: 'fireDown'; time: number }
   | { type: 'fireUp'; time: number }
+  | { type: 'chargeDown'; time: number }
+  | { type: 'chargeUp'; time: number }
   | { type: 'scope'; time: number }
   | { type: 'reload'; time: number }
   | { type: 'panel'; time: number }
@@ -113,6 +115,7 @@ export class InputManager {
     else if (kb.mute && event.code === kb.mute) this.queue.push({ type: 'mute', time: event.timeStamp });
     else if (kb.weapon && event.code === kb.weapon) this.queue.push({ type: 'weapon', time: event.timeStamp });
     else if (kb.knife && event.code === kb.knife) this.queue.push({ type: 'knife', time: event.timeStamp });
+    else if (kb.charge && event.code === kb.charge) this.queue.push({ type: 'chargeDown', time: event.timeStamp });
     else if (kb.bay && event.code === kb.bay) this.queue.push({ type: 'bay', time: event.timeStamp });
     else if (/^Digit[1-9]$/.test(event.code)) this.queue.push({ type: 'mode', time: event.timeStamp, index: Number(event.code.slice(-1)) - 1 });
     else if (event.code === 'Digit0') this.queue.push({ type: 'mode', time: event.timeStamp, index: 9 });
@@ -121,6 +124,9 @@ export class InputManager {
   private readonly onKeyUp = (event: KeyboardEvent): void => {
     if (!this.locked || this.rebinding) return;
     this.queue.push({ type: 'key', time: event.timeStamp, code: event.code, down: false });
+    if (this.keybinds.charge && event.code === this.keybinds.charge) {
+      this.queue.push({ type: 'chargeUp', time: event.timeStamp });
+    }
   };
 
   private readonly onMouseDown = (event: MouseEvent): void => {

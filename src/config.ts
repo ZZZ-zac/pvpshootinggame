@@ -27,7 +27,7 @@ export const CS2 = {
 
 export type HitboxName = 'head' | 'chest' | 'stomach' | 'armLeft' | 'armRight' | 'legLeft' | 'legRight';
 
-export type WeaponId = 'awp' | 'ak47' | 'm4a1' | 'm4a4' | 'deagle' | 'karambit';
+export type WeaponId = 'awp' | 'ak47' | 'm4a1' | 'm4a4' | 'deagle' | 'katana';
 
 /**
  * Cumulative per-bullet recoil offsets in degrees, relative to bullet 1 (0, 0).
@@ -179,18 +179,18 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
       yaw: [0.00, 0.15, -0.35, 0.45, -0.60, 0.55, -0.45],
     },
   },
-  karambit: {
-    id: 'karambit', label: 'KARAMBIT', calibre: 'MELEE', magazine: 1, reserve: 0,
-    cycleTime: 0.45, reloadTime: 0.1, deployTime: 0.95,
-    maxSpeed: 250, scoped: false, bolt: false, auto: false, melee: true,
-    baseDamage: 55, armorPenetration: 0.85, headshotMultiplier: 1.85, rangeModifier: 1.0, maxRange: 110,
+  katana: {
+    id: 'katana', label: 'KATANA', calibre: 'IAIJUTSU', magazine: 1, reserve: 0,
+    cycleTime: 1.05, reloadTime: 0.1, deployTime: 1.25,
+    maxSpeed: 260, scoped: false, bolt: false, auto: false, melee: true,
+    baseDamage: 50, armorPenetration: 1.0, headshotMultiplier: 1.0, rangeModifier: 1.0, maxRange: 700,
     accurateSpeedRatio: 1.0,
     inaccuracyStand: 0, inaccuracyCrouch: 0, inaccuracyMove: 0, inaccuracyJump: 0,
     recoil: { pitch: [0], yaw: [0] },
   },
 };
 
-export const WEAPON_ORDER: WeaponId[] = ['awp', 'ak47', 'm4a1', 'm4a4', 'deagle', 'karambit'];
+export const WEAPON_ORDER: WeaponId[] = ['awp', 'ak47', 'm4a1', 'm4a4', 'deagle', 'katana'];
 
 export type TargetMode =
   | 'fixed'
