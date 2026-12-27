@@ -194,10 +194,16 @@ export class TrainingAudio {
   private context?: AudioContext;
   private master?: DynamicsCompressorNode;
   private inspectBus?: GainNode;
+  private windGain?: GainNode;
+  private windFilter?: BiquadFilterNode;
+  private windStarted = false;
   private muted = false;
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted && this.windGain && this.context) {
+      this.windGain.gain.setTargetAtTime(0, this.context.currentTime, 0.05);
+    }
   }
 
   unlock(): void {
@@ -658,6 +664,94 @@ export class TrainingAudio {
         break;
       default:
         break;
+    }
+  }
+
+  // Rising harmonic multi-kill chime for 2K / 3K / 4K / 5K+ streaks
+  multiKill(streak: number): void {
+    if (!this.context || !this.output || this.muted || streak < 2) return;
+    const clamped = Math.min(streak, 6);
+    const notes = [523.25, 659.25, 783.99, 987.77, 1174.66, 1396.91]; // C5 E5 G5 B5 D6 F6
+    const count = Math.min(clamped, 4);
+    const startIdx = Math.max(0, clamped - count);
+    for (let i = 0; i < count; i++) {
+      const freq = notes[Math.min(notes.length - 1, startIdx + i)];
+      this.tone(freq, 0.22 + i * 0.04, 0.075 + i * 0.012, i * 0.065);
+    }
+    if (streak >= 5) {
+      this.metalClink(2200, 0.22, 0.08, 0.24);
+    }
+  }
+
+  // Subtle speed-scaled footstep tap (distinct metallic deck clank vs. concrete floor)
+  footstep(metal: boolean, volumeScale = 1): void {
+    if (!this.context || !this.output || this.muted) return;
+    const vol = Math.max(0.01, Math.min(1.4, volumeScale));
+    if (metal) {
+      const base = 180 + Math.random() * 55;
+      this.noiseBurst(0.055, base * 3.8, base * 1.9, 1.8, 0.07 * vol, 0, 'bandpass', 3.0);
+      this.metalClink(1150 + Math.random() * 180, 0.038, 0.022 * vol, 0);
+    } else {
+      const base = 120 + Math.random() * 35;
+      this.noiseBurst(0.048, base * 4.2, base * 1.5, 1.1, 0.085 * vol, 0, 'lowpass', 3.4);
+      this.tone(base * 0.72, 0.035, 0.022 * vol);
+    }
+  }
+
+  // Heavier landing thud scaled by pre-landing fall speed
+  land(metal: boolean, intensity = 1): void {
+    if (!this.context || !this.output || this.muted) return;
+    const k = Math.max(0.25, Math.min(1.4, intensity));
+    if (metal) {
+      this.noiseBurst(0.11, 1450, 260, 1.5, 0.16 * k, 0, 'bandpass', 2.4);
+      this.metalClink(820, 0.08, 0.055 * k, 0);
+      this.tone(92, 0.09, 0.09 * k);
+    } else {
+      this.noiseBurst(0.095, 520, 110, 0.9, 0.18 * k, 0, 'lowpass', 2.6);
+      this.tone(76, 0.085, 0.11 * k);
+    }
+  }
+
+  // Smoothly scaled high-altitude wind ambience for upper skywalks
+  updateWind(level01: number): void {
+    const context = this.context;
+    const out = this.output;
+    if (!context || !out) return;
+    const clamped = this.muted ? 0 : Math.max(0, Math.min(1, level01));
+    if (!this.windStarted && clamped > 0.01) {
+      const len = context.sampleRate * 3;
+      const buf = context.createBuffer(1, len, context.sampleRate);
+      const d = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.03 * white) / 1.03; // gentle pink-ish/brownian wind noise
+        d[i] = last * 2.2;
+      }
+      const src = context.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+
+      const filter = context.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(360, context.currentTime);
+      filter.Q.setValueAtTime(0.85, context.currentTime);
+
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(0, context.currentTime);
+
+      src.connect(filter).connect(gain).connect(out);
+      src.start();
+      this.windFilter = filter;
+      this.windGain = gain;
+      this.windStarted = true;
+    }
+    if (this.windGain && this.windFilter) {
+      const now = context.currentTime;
+      const targetGain = clamped * 0.11;
+      const targetFreq = 260 + clamped * 440;
+      this.windGain.gain.setTargetAtTime(targetGain, now, 0.18);
+      this.windFilter.frequency.setTargetAtTime(targetFreq, now, 0.22);
     }
   }
 }

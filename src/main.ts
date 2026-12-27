@@ -65,6 +65,10 @@ let lastRenderTime = nowMs();
 let boltSoundPlayed = false;
 let wasLocked = false;
 let bobPhase = 0;
+let lastStepIndex = 0;
+let prevVelY = 0;
+let fovBump = 0;
+let lastAuraMoteAt = 0;
 let muzzleFlashUntil = 0;
 let fpsFrames = 0;
 let fpsLastSample = nowMs();
@@ -73,6 +77,8 @@ let currentFps = 0;
 // Visual bullet tracers, cover/target impact markers & ejected brass shell casings
 interface TracerEffect { line: THREE.Line; expiresAt: number }
 interface ImpactEffect { mesh: THREE.Mesh; expiresAt: number }
+interface DustPuffEffect { mesh: THREE.Mesh; vel: THREE.Vector3; bornAt: number; lifeMs: number; startScale: number; grow: number }
+interface SparkStreakEffect { line: THREE.Line; vel: THREE.Vector3; bornAt: number; lifeMs: number }
 interface ShellEffect {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
@@ -83,8 +89,11 @@ interface ShellEffect {
 }
 const tracers: TracerEffect[] = [];
 const impacts: ImpactEffect[] = [];
+const dustPuffs: DustPuffEffect[] = [];
+const sparkStreaks: SparkStreakEffect[] = [];
 const shells: ShellEffect[] = [];
 const impactGeo = new THREE.SphereGeometry(2.2, 6, 6);
+const dustGeo = new THREE.SphereGeometry(3.2, 6, 6);
 const sparkMat = new THREE.MeshBasicMaterial({ color: 0xffd27a });
 const coverDecalMat = new THREE.MeshBasicMaterial({ color: 0x1a1d1f });
 const bloodMat = new THREE.MeshBasicMaterial({ color: 0xd9433a });
@@ -153,20 +162,64 @@ const spawnTracer = (start: THREE.Vector3, end: THREE.Vector3): void => {
 };
 
 const spawnImpact = (point: THREE.Vector3, kind: 'hit' | 'cover'): void => {
+  const now = nowMs();
   const mesh = new THREE.Mesh(impactGeo, kind === 'hit' ? bloodMat : coverDecalMat);
   mesh.position.copy(point);
   scene.add(mesh);
-  impacts.push({ mesh, expiresAt: nowMs() + (kind === 'hit' ? 350 : 4000) });
+  impacts.push({ mesh, expiresAt: now + (kind === 'hit' ? 350 : 9000) });
   if (kind === 'cover') {
     const spark = new THREE.Mesh(impactGeo, sparkMat);
     spark.scale.setScalar(1.3);
     spark.position.copy(point);
     scene.add(spark);
-    impacts.push({ mesh: spark, expiresAt: nowMs() + 110 });
+    impacts.push({ mesh: spark, expiresAt: now + 110 });
+
+    // Brief dust puffs on cover/concrete/shield hits
+    for (let i = 0; i < 3; i++) {
+      const dm = new THREE.MeshBasicMaterial({ color: 0xcfc9bc, transparent: true, opacity: 0.42, depthWrite: false });
+      const puff = new THREE.Mesh(dustGeo, dm);
+      puff.position.copy(point).add(new THREE.Vector3((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3));
+      scene.add(puff);
+      dustPuffs.push({
+        mesh: puff,
+        vel: new THREE.Vector3((Math.random() - 0.5) * 28, 12 + Math.random() * 24, (Math.random() - 0.5) * 28),
+        bornAt: now,
+        lifeMs: 320 + Math.random() * 180,
+        startScale: 0.55 + Math.random() * 0.35,
+        grow: 1.9 + Math.random() * 0.9,
+      });
+    }
+
+    // Tiny metallic spark streaks bursting outward
+    for (let i = 0; i < 5; i++) {
+      const dir = new THREE.Vector3((Math.random() - 0.5) * 2, Math.random() * 1.4, (Math.random() - 0.5) * 2).normalize();
+      const segGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), dir.clone().multiplyScalar(6 + Math.random() * 5)]);
+      const segMat = new THREE.LineBasicMaterial({ color: i % 2 === 0 ? 0xffe49e : 0xffaa44, transparent: true, opacity: 0.95 });
+      const streak = new THREE.Line(segGeo, segMat);
+      streak.position.copy(point);
+      scene.add(streak);
+      sparkStreaks.push({
+        line: streak,
+        vel: dir.multiplyScalar(140 + Math.random() * 140),
+        bornAt: now,
+        lifeMs: 110 + Math.random() * 75,
+      });
+    }
   }
-  while (impacts.length > 60) {
+  while (impacts.length > 85) {
     const old = impacts.shift()!;
     scene.remove(old.mesh);
+  }
+  while (dustPuffs.length > 48) {
+    const old = dustPuffs.shift()!;
+    scene.remove(old.mesh);
+    (old.mesh.material as THREE.Material).dispose();
+  }
+  while (sparkStreaks.length > 48) {
+    const old = sparkStreaks.shift()!;
+    scene.remove(old.line);
+    old.line.geometry.dispose();
+    (old.line.material as THREE.Material).dispose();
   }
 };
 
@@ -244,6 +297,7 @@ const pvp = new PvPNetwork(scene, {
     if (pvp.localHp <= 0 || msg.killed) {
       fireHeld = false;
       pvp.notifyLocalDeath();
+      ui.pushKillFeed(msg.fromName, 'PvP', 'You', msg.part === 'head');
       ui.toast(`被 ${msg.fromName} 擊殺！等待本回合結束…`);
     } else {
       ui.toast(`-${msg.damage} HP（剩餘 ${pvp.localHp}）`);
@@ -258,6 +312,7 @@ const pvp = new PvPNetwork(scene, {
   },
   onRoundEnd: (msg) => {
     const winLabel = msg.winner === 'blue' ? '藍隊' : '金隊';
+    ui.showRoundBanner(`${winLabel}勝出！`, `比分 ${msg.scores.blue} : ${msg.scores.gold} · 即將開始第 ${msg.round} 回合`, msg.winner);
     ui.toast(`${winLabel}勝出！比分 ${msg.scores.blue} : ${msg.scores.gold} · 即將開始第 ${msg.round} 回合`);
   },
   onRoundStart: (msg, mySlot) => {
@@ -266,6 +321,7 @@ const pvp = new PvPNetwork(scene, {
     ui.setBay('pvp');
     fireHeld = false;
     player.teleport(sp.x, sp.y, sp.z, sp.yaw);
+    ui.showRoundBanner(`ROUND ${msg.round}`, `${mySlot.team === 'blue' ? '藍隊 · 南側' : '金隊 · 北側'} · HP 100`, mySlot.team);
     ui.toast(`第 ${msg.round} 回合開始！${mySlot.team === 'blue' ? '藍隊' : '金隊'} · HP 100`);
   },
   onPeerLeft: (name) => ui.toast(`${name} 已離開房間`),
@@ -634,6 +690,7 @@ const spawnSwordQi = (slashIndex: 0 | 1): void => {
     baseOpacity: 0.92,
   });
 
+  fovBump += 1.6;
   audio.shot('katana');
   stats.shots++;
 };
@@ -778,11 +835,13 @@ const performKatanaMeleeSlash = (): void => {
       stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
       modeKills[target.mode]++;
       stats.score += 100;
+      ui.pushKillFeed('You', 'Katana', 'Bot', false, true);
+      if (stats.streak >= 2) audio.multiKill(stats.streak);
       if (stats.streak === 3 || stats.streak === 5 || stats.streak === 10) ui.toast(`連殺 ${stats.streak} 擊！`);
     } else {
       stats.score += 10;
     }
-    ui.showShot({ ...damage, part });
+    ui.showShot({ ...damage, part, qi: true });
     if (damage.reactionMs !== undefined) {
       reactionTimes.push(damage.reactionMs);
       bestReaction = Math.min(bestReaction, damage.reactionMs);
@@ -808,10 +867,14 @@ const performKatanaMeleeSlash = (): void => {
       if (killed) anyKilled = true;
       spawnImpact(check.point, 'hit');
       pvp.sendHit(pvpId, dmg, part, killed);
-      ui.showShot({ damage: dmg, killed, part });
+      ui.showShot({ damage: dmg, killed, part, qi: true });
       if (killed) {
         stats.kills++;
+        stats.streak++;
+        stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
         stats.score += 100;
+        ui.pushKillFeed('You', 'Katana', avatar.name, false, true);
+        if (stats.streak >= 2) audio.multiKill(stats.streak);
         ui.toast(`近戰擊殺 ${avatar.name}！`);
       }
     }
@@ -865,6 +928,7 @@ const fire = (): void => {
   stats.shots++;
   boltSoundPlayed = false;
   muzzleFlashUntil = nowMs() + 55;
+  fovBump += weapon.def.id === 'awp' ? 1.8 : 0.35;
   audio.shot(weapon.def.id);
   const result = traceShot(
     origin,
@@ -910,7 +974,11 @@ const fire = (): void => {
           stats.hits++;
           if (killed) {
             stats.kills++;
+            stats.streak++;
+            stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
             stats.score += part === 'head' ? 150 : 100;
+            ui.pushKillFeed('You', weapon.def.label, avatar.name, part === 'head');
+            if (stats.streak >= 2) audio.multiKill(stats.streak);
             ui.toast(`擊殺 ${avatar.name}${part === 'head' ? ' (HS)' : ''}！`);
           }
           if (!weapon.def.bolt && !isMelee) spawnShell(weapon.def.id);
@@ -936,6 +1004,8 @@ const fire = (): void => {
       stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
       modeKills[result.target.mode]++;
       stats.score += headshot ? 150 : 100;
+      ui.pushKillFeed('You', weapon.def.label, 'Bot', headshot);
+      if (stats.streak >= 2) audio.multiKill(stats.streak);
       if (stats.streak === 3 || stats.streak === 5 || stats.streak === 10) ui.toast(`連殺 ${stats.streak} 擊！`);
     } else {
       stats.score += 10;
@@ -1116,6 +1186,60 @@ const updateEffects = (now: number, dt: number): void => {
       impacts.splice(i, 1);
     }
   }
+  for (let i = dustPuffs.length - 1; i >= 0; i--) {
+    const d = dustPuffs[i];
+    const age = (now - d.bornAt) / d.lifeMs;
+    if (age >= 1) {
+      scene.remove(d.mesh);
+      (d.mesh.material as THREE.Material).dispose();
+      dustPuffs.splice(i, 1);
+      continue;
+    }
+    d.mesh.position.addScaledVector(d.vel, dt);
+    d.vel.multiplyScalar(Math.max(0, 1 - dt * 2.8));
+    d.mesh.scale.setScalar(d.startScale + age * d.grow);
+    (d.mesh.material as THREE.MeshBasicMaterial).opacity = 0.42 * (1 - age);
+  }
+  for (let i = sparkStreaks.length - 1; i >= 0; i--) {
+    const sp = sparkStreaks[i];
+    const age = (now - sp.bornAt) / sp.lifeMs;
+    if (age >= 1) {
+      scene.remove(sp.line);
+      sp.line.geometry.dispose();
+      (sp.line.material as THREE.Material).dispose();
+      sparkStreaks.splice(i, 1);
+      continue;
+    }
+    sp.vel.y -= CS2.gravity * 0.45 * dt;
+    sp.line.position.addScaledVector(sp.vel, dt);
+    (sp.line.material as THREE.LineBasicMaterial).opacity = 0.95 * (1 - age);
+  }
+  // Subtle trailing cyan spark motes while Katana sword-qi charge is ready (380 u/s)
+  if (weapon.def.melee && katanaCharged && now - lastAuraMoteAt > 95) {
+    lastAuraMoteAt = now;
+    const mat = new THREE.MeshBasicMaterial({
+      color: Math.random() > 0.35 ? 0x72e4ff : 0xe8fbff,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mote = new THREE.Mesh(qiSparkGeo, mat);
+    const localOffset = new THREE.Vector3(-18 + (Math.random() - 0.5) * 6, -15 + (Math.random() - 0.5) * 4, -22 + (Math.random() - 0.5) * 6);
+    localOffset.applyQuaternion(player.camera.quaternion).add(player.camera.getWorldPosition(new THREE.Vector3()));
+    mote.position.copy(localOffset);
+    scene.add(mote);
+    qiParticles.push({
+      mesh: mote,
+      vel: new THREE.Vector3((Math.random() - 0.5) * 18, 28 + Math.random() * 26, (Math.random() - 0.5) * 18),
+      bornAt: now,
+      lifeMs: 260 + Math.random() * 140,
+      baseScale: 0.42 + Math.random() * 0.35,
+      grow: -0.35,
+      spinZ: (Math.random() - 0.5) * 8,
+      baseOpacity: 0.85,
+    });
+  }
   for (let i = shells.length - 1; i >= 0; i--) {
     const s = shells[i];
     const remaining = s.expiresAt - now;
@@ -1257,12 +1381,14 @@ const updateEffects = (now: number, dt: number): void => {
             stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
             modeKills[target.mode]++;
             stats.score += 100;
+            ui.pushKillFeed('You', 'Sword Qi', 'Bot', false, true);
+            if (stats.streak >= 2) audio.multiKill(stats.streak);
             if (stats.streak === 3 || stats.streak === 5 || stats.streak === 10) ui.toast(`連殺 ${stats.streak} 擊！`);
           } else {
             stats.score += 10;
           }
           audio.hit(damage.killed, false);
-          ui.showShot({ ...damage, part });
+          ui.showShot({ ...damage, part, qi: true });
           if (damage.reactionMs !== undefined) {
             reactionTimes.push(damage.reactionMs);
             bestReaction = Math.min(bestReaction, damage.reactionMs);
@@ -1291,11 +1417,15 @@ const updateEffects = (now: number, dt: number): void => {
           spawnQiBurst(impactPos, w.group.quaternion, 1.15);
           pvp.sendHit(pvpId, SWORD_QI_DAMAGE, part, killed);
           audio.hit(killed, false);
-          ui.showShot({ damage: SWORD_QI_DAMAGE, killed, part });
+          ui.showShot({ damage: SWORD_QI_DAMAGE, killed, part, qi: true });
           stats.hits++;
           if (killed) {
             stats.kills++;
+            stats.streak++;
+            stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
             stats.score += 100;
+            ui.pushKillFeed('You', 'Sword Qi', avatar.name, false, true);
+            if (stats.streak >= 2) audio.multiKill(stats.streak);
             ui.toast(`劍氣擊殺 ${avatar.name}！`);
           }
         }
@@ -1312,11 +1442,13 @@ const render = (alpha: number): void => {
   player.syncCamera(alpha);
   spawner.setTime(simulationTime + alpha * tickDuration, settings, true);
 
-  // Instant scope snap matching CS2 (no framerate-dependent lerp)
+  // Instant scope snap matching CS2 (no framerate-dependent lerp) + subtle unscoped FOV micro-bump
+  fovBump += (0 - fovBump) * Math.min(1, frameDt * 12);
+  if (Math.abs(fovBump) < 0.01) fovBump = 0;
   const scoped = weapon.visualScoped;
   const baseFov = horizontalToVertical(CS2.horizontalFov, CS2.baseAspect);
   const scopedFov = horizontalToVertical(weapon.zoomFov, CS2.baseAspect);
-  const targetFov = scoped ? scopedFov : baseFov;
+  const targetFov = scoped ? scopedFov : baseFov + fovBump;
   if (Math.abs(player.camera.fov - targetFov) > 0.001) {
     player.camera.fov = targetFov;
     player.camera.updateProjectionMatrix();
@@ -1347,8 +1479,18 @@ const render = (alpha: number): void => {
   const kickBackZ = isBolt ? Math.max(boltGunKickZ, weapon.fireKick * 6.5) : shotKick * (gunModel.suppressed ? 3.0 : 4.2);
   const kickRiseX = isBolt ? weapon.fireKick * 0.12 : shotKick * (gunModel.suppressed ? 0.05 : 0.09);
 
+  const isMetalFloor = currentBay === 'pvp' && player.position.y >= 136;
   if (player.grounded && player.horizontalSpeed > 20) {
     bobPhase += (player.horizontalSpeed / 220) * 9.6 * frameDt;
+    const stepIndex = Math.floor(bobPhase / Math.PI);
+    if (stepIndex !== lastStepIndex) {
+      lastStepIndex = stepIndex;
+      if (active && player.horizontalSpeed > 45 && !player.walking) {
+        audio.footstep(isMetalFloor, Math.min(1.1, player.horizontalSpeed / 250));
+      }
+    }
+  } else {
+    lastStepIndex = Math.floor(bobPhase / Math.PI);
   }
   const bobX = Math.cos(bobPhase) * 0.6 * Math.min(1, player.horizontalSpeed / 180);
   const bobY = Math.abs(Math.sin(bobPhase)) * 0.75 * Math.min(1, player.horizontalSpeed / 180);
@@ -1551,8 +1693,14 @@ const render = (alpha: number): void => {
 
   if (player.grounded && !vmWasGrounded) {
     vmLandVel -= 14; // crisp landing dip impulse
+    const impactSpeed = Math.max(0, -prevVelY);
+    if (active && impactSpeed > 120) {
+      audio.land(isMetalFloor, Math.min(1.3, Math.max(0.28, impactSpeed / 420)));
+      fovBump -= Math.min(1.8, Math.max(0.5, impactSpeed / 290));
+    }
   }
   vmWasGrounded = player.grounded;
+  prevVelY = player.velocity.y;
   const airLag = player.grounded ? 0 : Math.max(-2.6, Math.min(2.6, -player.velocity.y * 0.008));
   vmLandVel += (-vmLandOffset * 130 - vmLandVel * 14) * frameDt;
   vmLandOffset += vmLandVel * frameDt;
@@ -2223,6 +2371,22 @@ const render = (alpha: number): void => {
     : katanaChargeStart > 0
       ? Math.min(1, Math.max(0, (now - katanaChargeStart) / KATANA_CHARGE_MS))
       : 0;
+
+  const windLevel = active && currentBay === 'pvp' ? Math.max(0, Math.min(1, (player.position.y - 120) / 480)) : 0;
+  audio.updateWind(windLevel);
+  if (currentBay === 'pvp') {
+    const py = player.position.y;
+    const label =
+      py >= 540 ? 'F4 · APEX' :
+      py >= 396 ? 'F3 · SKYWALK' :
+      py >= 252 ? 'F2 · TOWER' :
+      py >= 120 ? 'F1 · SKYBRIDGE' :
+      (py >= 56 && player.position.x >= 9200) ? 'SITE B' :
+      'F0 · COURTYARD';
+    ui.setElevation(label);
+  } else {
+    ui.setElevation(null);
+  }
 
   ui.update({
     ammo: weapon.ammo, reserve: weapon.reserve, phase: weapon.phase, speed: player.horizontalSpeed,

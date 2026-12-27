@@ -608,6 +608,64 @@ export const buildPvpArena = (
   ];
   for (const [x, z, w, d] of f4Shields) addShield(x, z, f4Top, w, d, 46, bunkerMat);
 
+  // ---- Atmosphere & Vertical Signposting (Non-solid visual polish) ----
+  const stripBlueMat = new THREE.MeshBasicMaterial({ color: 0x4ca8ff });
+  const stripGoldMat = new THREE.MeshBasicMaterial({ color: 0xf5c45e });
+  const stripCyanMat = new THREE.MeshBasicMaterial({ color: 0x5be0f0 });
+
+  const makeFloorTagTexture = (label: string, accent: string): THREE.CanvasTexture => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = 'rgba(18, 24, 29, 0.88)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, canvas.width - 6, canvas.height - 6);
+    ctx.fillStyle = accent;
+    ctx.font = '700 44px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 2);
+    return new THREE.CanvasTexture(canvas);
+  };
+
+  const addFloorTag = (label: string, accent: string, x: number, y: number, z: number, rotY = 0): void => {
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(78, 30),
+      new THREE.MeshBasicMaterial({ map: makeFloorTagTexture(label, accent), side: THREE.DoubleSide }),
+    );
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = rotY;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    scene.add(mesh);
+  };
+
+  // Team-side illuminated edge strips (Blue South / Gold North)
+  addBox([880, 4, 4], [cx, 132, 54], stripBlueMat, false, false);
+  addBox([880, 4, 4], [cx, 132, -1654], stripGoldMat, false, false);
+  addBox([360, 3, 4], [cx, 2, 380], stripBlueMat, false, false);
+  addBox([360, 3, 4], [cx, 2, -1980], stripGoldMat, false, false);
+  // Subtle cyan edge trim highlighting the high-altitude bridges & Apex Crow's Nest
+  addBox([1240, 3, 4], [cx, f2Top + 2, -711], stripCyanMat, false, false);
+  addBox([1240, 3, 4], [cx, f2Top + 2, -889], stripCyanMat, false, false);
+  addBox([480, 3, 4], [cx, f4Top + 2, -1112], stripCyanMat, false, false);
+  addBox([480, 3, 4], [cx, f4Top + 2, -488], stripCyanMat, false, false);
+
+  // Layer callout plaques across all elevations
+  addFloorTag('F0', '#9ab2be', 7800, 114, 54, 0);
+  addFloorTag('F0', '#9ab2be', 7800, 114, -1654, Math.PI);
+  addFloorTag('SITE B', '#f2c15a', 9520, siteBTop + 76, -800, -Math.PI / 2);
+  addFloorTag('F1', '#7ed4e0', 7800, f1Top + 132, -622, 0);
+  addFloorTag('F1', '#7ed4e0', 7800, f1Top + 132, -978, Math.PI);
+  addFloorTag('F2', '#7ed4e0', 7156, f2Top + 124, -800, Math.PI / 2);
+  addFloorTag('F2', '#7ed4e0', 8444, f2Top + 124, -800, -Math.PI / 2);
+  addFloorTag('F3', '#8be8ff', 7800, f3Top + 34, -1370, 0);
+  addFloorTag('F3', '#8be8ff', 7800, f3Top + 34, -230, Math.PI);
+  addFloorTag('F4 · APEX', '#f5ce78', 7800, f4Top + 76, -800, 0);
+
   // Overhead sign banner marking the arena
   const banner = new THREE.Mesh(
     new THREE.PlaneGeometry(580, 102),

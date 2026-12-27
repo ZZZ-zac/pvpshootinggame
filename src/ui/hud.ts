@@ -247,18 +247,69 @@ export class TrainingUI {
     crosshair.style.setProperty('--scope-blur', `${blurPx.toFixed(2)}px`);
   }
 
-  showShot(result: { damage: number; killed: boolean; part: HitboxName }): void {
+  showShot(result: { damage: number; killed: boolean; part: HitboxName; qi?: boolean }): void {
     const marker = element('hitmarker');
     marker.classList.toggle('kill', result.killed);
+    marker.classList.toggle('head', result.part === 'head' && !result.killed);
+    marker.classList.toggle('qi', Boolean(result.qi) && !result.killed);
     marker.classList.add('show');
     window.clearTimeout(this.hitTimer);
-    this.hitTimer = window.setTimeout(() => marker.classList.remove('show'), 130);
+    this.hitTimer = window.setTimeout(() => {
+      marker.classList.remove('show', 'head', 'qi');
+    }, 150);
+    if (result.killed) {
+      const flash = document.getElementById('kill-flash');
+      if (flash) {
+        flash.classList.remove('active');
+        void flash.offsetWidth;
+        flash.classList.add('active');
+      }
+    }
     const feed = element('damage-feed');
     const number = document.createElement('span');
     number.className = `damage-number${result.part.startsWith('leg') ? ' leg' : ''}${result.part === 'head' ? ' head' : ''}`;
     number.textContent = `${result.killed ? 'KILL ' : ''}${result.damage}${result.part === 'head' ? ' HS' : ''}`;
     feed.appendChild(number);
     window.setTimeout(() => number.remove(), 700);
+  }
+
+  pushKillFeed(killer: string, weaponLabel: string, victim: string, headshot = false, isQi = false): void {
+    const container = document.getElementById('killfeed');
+    if (!container) return;
+    const item = document.createElement('div');
+    item.className = `killfeed-item${headshot ? ' hs' : ''}${isQi ? ' qi' : ''}`;
+    const k = document.createElement('span');
+    k.textContent = killer;
+    const w = document.createElement('span');
+    w.className = 'kf-wpn';
+    w.textContent = headshot ? `${weaponLabel} HS` : weaponLabel;
+    const v = document.createElement('span');
+    v.textContent = victim;
+    item.append(k, w, v);
+    container.appendChild(item);
+    while (container.children.length > 4) container.firstElementChild?.remove();
+    window.setTimeout(() => item.remove(), 3200);
+  }
+
+  showRoundBanner(title: string, subtitle: string, team?: 'blue' | 'gold'): void {
+    const banner = document.getElementById('round-banner');
+    if (!banner) return;
+    banner.classList.remove('hidden', 'team-blue', 'team-gold');
+    if (team) banner.classList.add(`team-${team}`);
+    setText('round-banner-title', title);
+    setText('round-banner-sub', subtitle);
+    // Restart animation cleanly
+    banner.style.animation = 'none';
+    void banner.offsetWidth;
+    banner.style.animation = '';
+    window.setTimeout(() => banner.classList.add('hidden'), 2200);
+  }
+
+  setElevation(label: string | null): void {
+    const badge = document.getElementById('elevation-badge');
+    if (!badge) return;
+    badge.classList.toggle('hidden', !label);
+    if (label) setText('elevation-badge', label);
   }
 
   showMiss(): void {
@@ -286,6 +337,10 @@ export class TrainingUI {
     hpFill.style.width = `${hp}%`;
     hpFill.classList.toggle('hp-mid', hp > 25 && hp <= 50);
     hpFill.classList.toggle('hp-low', hp <= 25);
+    const lowHpPulse = document.getElementById('low-hp-pulse');
+    if (lowHpPulse) lowHpPulse.classList.toggle('active', hp > 0 && hp <= 30);
+    const katanaAura = document.getElementById('katana-aura');
+    if (katanaAura) katanaAura.classList.toggle('active', Boolean(data.katanaCharge?.ready));
     setText('ammo-mag', String(data.ammo));
     setText('ammo-reserve', this.settings.infiniteAmmo ? '∞' : String(data.reserve));
     setText('weapon-icon', data.label);
