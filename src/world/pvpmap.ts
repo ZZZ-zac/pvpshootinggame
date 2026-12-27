@@ -49,8 +49,6 @@ export const buildPvpArena = (
   const maxZ = 400;
   const cx = (minX + maxX) / 2; // 7800
   const cz = (minZ + maxZ) / 2; // -800
-  const width = maxX - minX; // 2400
-  const depth = maxZ - minZ; // 2400
 
   const addBox = (
     size: [number, number, number],
