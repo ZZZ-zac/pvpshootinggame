@@ -31,12 +31,14 @@ const makeBannerTexture = (text: string, bg: string, fg: string): THREE.CanvasTe
 };
 
 /**
- * Dedicated multi-floor PvP arena ("Skyline Citadel") at X: 6600..9000, Z: -2000..400.
- * Zero bot targets spawn here. Features:
- * - Floor 0 (y = 0): courtyard, spawn bunkers, pillars, L-barriers, jersey crouch cover, crates
+ * Dedicated multi-floor PvP arena ("Skyline Citadel") — 3600 x 3600 u (X: 6400..10000, Z: -2600..1000).
+ * Zero bot targets spawn here. Features 6 playable vertical elevations:
+ * - Floor 0 (y = 0): courtyard, spawn bunkers, East Long Alley, West Lurk Alley, N/S rotates
+ * - Site B Deck (y = 72): raised tactical deck in East Long Alley with N/S ramps
  * - Floor 1 (y = 144): West/East balconies + Central Skybridge with open framed windows
- * - Floor 2 (y = 288): West & East sniper towers with wide framed windows
- * - Smooth walkable stairs (+16 u rise per step, strictly <= CS2.stepHeight = 18)
+ * - Floor 2 (y = 288): West & East sniper towers (dual N/S ramps) + Central High Bridge
+ * - Floor 3 (y = 432): N/S Overlook decks + dual High Skywalk Bridges
+ * - Floor 4 (y = 576): Central Apex Crow's Nest with 360° sightlines
  */
 export const buildPvpArena = (
   scene: THREE.Scene,
@@ -210,8 +212,8 @@ export const buildPvpArena = (
   scene.add(ground);
   coverMeshes.push(ground);
 
-  const perimH = 460;
-  // Outer perimeter enclosing the expanded 3600 x 3600 arena
+  const perimH = 820;
+  // Outer perimeter enclosing the expanded 3600 x 3600 arena (raised for Floor 3 & Floor 4)
   addBox([extW + 24, perimH, 24], [extCx, perimH / 2, extMaxZ], wallDarkMat, true, false);
   addBox([extW + 24, perimH, 24], [extCx, perimH / 2, extMinZ], wallDarkMat, true, false);
   addBox([24, perimH, extD + 24], [extMinX, perimH / 2, extCz], wallDarkMat, true, false);
@@ -408,7 +410,7 @@ export const buildPvpArena = (
   addBox([80, 48, 56], [7120, f1Top + 24, -800], darkCrateMat, true, false);
   addBox([80, 48, 56], [8480, f1Top + 24, -800], darkCrateMat, true, false);
 
-  // ---- Floor 2 (y = 288): West & East Upper Sniper Towers ----
+  // ---- Floor 2 (y = 288): West & East Upper Sniper Towers + Central High Bridge ----
   const f2Top = 288;
   const f2Thick = 16;
   const f2CenterY = f2Top - f2Thick / 2;
@@ -417,36 +419,194 @@ export const buildPvpArena = (
   addBox([556, f2Thick, 440], [6902, f2CenterY, -800], towerFloorMat, true, false);
   // East Tower Deck (X: 8420..8976, Z: -1020..-580)
   addBox([556, f2Thick, 440], [8698, f2CenterY, -800], towerFloorMat, true, false);
+  // Central High Bridge connecting both sniper towers (X: 7180..8420, Z: -890..-710)
+  addBox([1240, f2Thick, 180], [cx, f2CenterY, cz], towerFloorMat, true, false);
+  // Low tactical crouch parapets along Central High Bridge with center peeking gaps
+  addBox([360, 38, 14], [7420, f2Top + 19, -717], steelMat, true, false);
+  addBox([360, 38, 14], [8180, f2Top + 19, -717], steelMat, true, false);
+  addBox([360, 38, 14], [7420, f2Top + 19, -883], steelMat, true, false);
+  addBox([360, 38, 14], [8180, f2Top + 19, -883], steelMat, true, false);
+  addBox([56, 48, 56], [cx, f2Top + 24, cz], darkCrateMat, true, false);
 
-  // Smooth ramps from Floor 1 (144) -> Floor 2 (288)
-  addRampZ(6730, 128, f1Top, f2Top, -580, 1, 256); // West tower ramp
-  addRampZ(8870, 128, f1Top, f2Top, -580, 1, 256); // East tower ramp
+  // Dual symmetric smooth ramps from Floor 1 (144) -> Floor 2 (288) on South & North sides
+  addRampZ(6730, 128, f1Top, f2Top, -580, 1, 256); // West tower S ramp
+  addRampZ(6730, 128, f1Top, f2Top, -1020, -1, 256); // West tower N ramp
+  addRampZ(8870, 128, f1Top, f2Top, -580, 1, 256); // East tower S ramp
+  addRampZ(8870, 128, f1Top, f2Top, -1020, -1, 256); // East tower N ramp
 
-  // West Tower framed sniper windows (inner + N/S faces)
+  // West Tower inner doorway onto Central High Bridge + N/S ramp doorways
   addWindowWallZ(-1020, -580, 7168, f2Top, 118, 20, [
-    { cz: -800, w: 220, sill: 42, top: 102 },
+    { cz: -800, w: 200, sill: 0, top: 108 },
   ], wallMat);
   addWindowWallX(6624, 7180, -1010, f2Top, 118, 20, [
-    { cx: 6960, w: 180, sill: 42, top: 102 },
+    { cx: 6730, w: 150, sill: 0, top: 108 }, // F1->F2 N ramp entry
+    { cx: 7040, w: 150, sill: 0, top: 108 }, // F2->F3 N ramp exit
   ], wallMat);
-  addWindowWallX(6800, 7180, -590, f2Top, 118, 20, [
-    { cx: 6990, w: 180, sill: 42, top: 102 },
+  addWindowWallX(6624, 7180, -590, f2Top, 118, 20, [
+    { cx: 6730, w: 150, sill: 0, top: 108 }, // F1->F2 S ramp entry
+    { cx: 7040, w: 150, sill: 0, top: 108 }, // F2->F3 S ramp exit
   ], wallMat);
 
-  // East Tower framed sniper windows (inner + N/S faces)
+  // East Tower inner doorway onto Central High Bridge + N/S ramp doorways
   addWindowWallZ(-1020, -580, 8432, f2Top, 118, 20, [
-    { cz: -800, w: 220, sill: 42, top: 102 },
+    { cz: -800, w: 200, sill: 0, top: 108 },
   ], wallMat);
   addWindowWallX(8420, 8976, -1010, f2Top, 118, 20, [
-    { cx: 8640, w: 180, sill: 42, top: 102 },
+    { cx: 8560, w: 150, sill: 0, top: 108 }, // F2->F3 N ramp exit
+    { cx: 8870, w: 150, sill: 0, top: 108 }, // F1->F2 N ramp entry
   ], wallMat);
-  addWindowWallX(8420, 8800, -590, f2Top, 118, 20, [
-    { cx: 8610, w: 180, sill: 42, top: 102 },
+  addWindowWallX(8420, 8976, -590, f2Top, 118, 20, [
+    { cx: 8560, w: 150, sill: 0, top: 108 }, // F2->F3 S ramp exit
+    { cx: 8870, w: 150, sill: 0, top: 108 }, // F1->F2 S ramp entry
   ], wallMat);
 
   // Interior cover crates inside Floor 2 sniper towers
   addBox([64, 48, 64], [7040, f2Top + 24, -800], crateMat, true, false);
   addBox([64, 48, 64], [8560, f2Top + 24, -800], crateMat, true, false);
+
+  // ---- Floor 3 (y = 432): N/S Overlook Decks & Dual High Skywalk Bridges ----
+  const f3Top = 432;
+  const f3Thick = 16;
+  const f3CenterY = f3Top - f3Thick / 2;
+
+  // 4 symmetric corner Overlook Decks (X: 6624..7220 & 8380..8976)
+  addBox([596, f3Thick, 344], [6922, f3CenterY, -1448], upperFloorMat, true, false); // NW
+  addBox([596, f3Thick, 344], [8678, f3CenterY, -1448], upperFloorMat, true, false); // NE
+  addBox([596, f3Thick, 344], [6922, f3CenterY, -152], upperFloorMat, true, false); // SW
+  addBox([596, f3Thick, 344], [8678, f3CenterY, -152], upperFloorMat, true, false); // SE
+
+  // North & South High Skywalk Bridges spanning across the courtyard
+  addBox([1160, f3Thick, 160], [cx, f3CenterY, -1450], towerFloorMat, true, false); // North bridge
+  addBox([1160, f3Thick, 160], [cx, f3CenterY, -150], towerFloorMat, true, false); // South bridge
+
+  // 4 smooth ramps from Floor 2 (288) -> Floor 3 (432)
+  addRampZ(7040, 124, f2Top, f3Top, -1276, 1, 256); // West tower -> NW deck
+  addRampZ(8560, 124, f2Top, f3Top, -1276, 1, 256); // East tower -> NE deck
+  addRampZ(7040, 124, f2Top, f3Top, -324, -1, 256); // West tower -> SW deck
+  addRampZ(8560, 124, f2Top, f3Top, -324, -1, 256); // East tower -> SE deck
+
+  // Floor 3 low crouch barriers & cover crates along bridges and decks
+  addBox([260, 40, 16], [7480, f3Top + 20, -1378], barrierMat, true, false);
+  addBox([260, 40, 16], [8120, f3Top + 20, -1378], barrierMat, true, false);
+  addBox([260, 40, 16], [7480, f3Top + 20, -222], barrierMat, true, false);
+  addBox([260, 40, 16], [8120, f3Top + 20, -222], barrierMat, true, false);
+  addBox([64, 48, 64], [7040, f3Top + 24, -1450], crateMat, true, false);
+  addBox([64, 48, 64], [8560, f3Top + 24, -1450], crateMat, true, false);
+  addBox([64, 48, 64], [7040, f3Top + 24, -150], crateMat, true, false);
+  addBox([64, 48, 64], [8560, f3Top + 24, -150], crateMat, true, false);
+  // Corner structural columns supporting Floor 3 decks
+  for (const px of [7180, 8420]) {
+    for (const pz of [-1580, -1310, -290, -20]) {
+      addBox([28, f3Top - f1Top, 28], [px, f1Top + (f3Top - f1Top) / 2, pz], steelMat, true, false);
+    }
+  }
+
+  // ---- Floor 4 (y = 576): Central Apex Crow's Nest ----
+  const f4Top = 576;
+  const f4Thick = 16;
+  const f4CenterY = f4Top - f4Thick / 2;
+
+  // Apex Deck centered over the arena (X: 7560..8040, Z: -1114..-486)
+  addBox([480, f4Thick, 628], [cx, f4CenterY, cz], towerFloorMat, true, false);
+
+  // Dual smooth ramps from Floor 3 Skywalk Bridges (432) -> Floor 4 Apex (576)
+  addRampZ(cx, 150, f3Top, f4Top, -1114, -1, 256); // From North Skywalk (Z: -1370 -> -1114)
+  addRampZ(cx, 150, f3Top, f4Top, -486, 1, 256); // From South Skywalk (Z: -230 -> -486)
+
+  // Low perimeter crouch walls with open sniper sightlines around the Crow's Nest
+  addBox([16, 42, 180], [7568, f4Top + 21, -960], steelMat, true, false);
+  addBox([16, 42, 180], [7568, f4Top + 21, -640], steelMat, true, false);
+  addBox([16, 42, 180], [8032, f4Top + 21, -960], steelMat, true, false);
+  addBox([16, 42, 180], [8032, f4Top + 21, -640], steelMat, true, false);
+  addBox([120, 42, 16], [7620, f4Top + 21, -1106], steelMat, true, false);
+  addBox([120, 42, 16], [7980, f4Top + 21, -1106], steelMat, true, false);
+  addBox([120, 42, 16], [7620, f4Top + 21, -494], steelMat, true, false);
+  addBox([120, 42, 16], [7980, f4Top + 21, -494], steelMat, true, false);
+  // Center dual-stack sniper cover inside Apex
+  addBox([64, 52, 64], [cx, f4Top + 26, cz], darkCrateMat, true, false);
+  // Slender steel support pillars down to the Floor 2 Central High Bridge
+  for (const px of [7580, 8020]) {
+    for (const pz of [-870, -730]) {
+      addBox([22, f4Top - f2Top, 22], [px, f2Top + (f4Top - f2Top) / 2, pz], steelMat, true, false);
+    }
+  }
+
+  // ---- Extra Ballistic Shields & Tactical Cover (All Layers) ----
+  const addShield = (
+    x: number,
+    z: number,
+    baseY: number,
+    w: number,
+    d: number,
+    h = 46,
+    mat: THREE.Material = barrierMat,
+  ): void => {
+    addBox([w, h, d], [x, baseY + h / 2, z], mat, true, false);
+    addBox([w + 4, 4, d + 4], [x, baseY + h, z], steelMat, false, false);
+  };
+
+  // Floor 0 courtyard, East Long Alley, West Lurk Alley & N/S rear rotates
+  const f0Shields: Array<[number, number, number, number, number?]> = [
+    // Mid courtyard peek shields
+    [7640, -260, 100, 24], [7960, -260, 100, 24],
+    [7640, -1340, 100, 24], [7960, -1340, 100, 24],
+    // Under-bridge cross-fire shields
+    [7800, -600, 120, 22, 44], [7800, -1000, 120, 22, 44],
+    // East Long Alley & duel shields
+    [9220, -480, 110, 24], [9220, -1120, 110, 24],
+    [9780, -320, 110, 24], [9780, -1280, 110, 24],
+    [9520, 260, 140, 24], [9520, -1860, 140, 24],
+    // West Lurk Alley cross-shields
+    [6500, -420, 88, 22], [6500, -1180, 88, 22],
+    // N/S Rear Rotate shields
+    [7800, 620, 140, 24], [7800, -2220, 140, 24],
+    [9020, 680, 120, 24], [9020, -2280, 120, 24],
+  ];
+  for (const [x, z, w, d, h] of f0Shields) addShield(x, z, 0, w, d, h);
+
+  // Site B Deck (y = 72) flank & diagonal shields
+  addShield(9300, -800, siteBTop, 24, 150, 48);
+  addShield(9740, -800, siteBTop, 24, 150, 48);
+  addShield(9360, -620, siteBTop, 96, 22, 46);
+  addShield(9680, -980, siteBTop, 96, 22, 46);
+
+  // Floor 1 (y = 144) West/East balconies & Central Skybridge shields
+  const f1Shields: Array<[number, number, number, number]> = [
+    [7060, -1040, 110, 24], [7060, -560, 110, 24],
+    [8540, -1040, 110, 24], [8540, -560, 110, 24],
+    [7060, -1520, 96, 24], [7060, -80, 96, 24],
+    [8540, -1520, 96, 24], [8540, -80, 96, 24],
+    [7420, -800, 24, 110], [8180, -800, 24, 110],
+    [7800, -700, 120, 22], [7800, -900, 120, 22],
+  ];
+  for (const [x, z, w, d] of f1Shields) addShield(x, z, f1Top, w, d, 46);
+
+  // Floor 2 (y = 288) sniper towers & Central High Bridge shields
+  const f2Shields: Array<[number, number, number, number]> = [
+    [6880, -910, 92, 22], [6880, -690, 92, 22],
+    [8720, -910, 92, 22], [8720, -690, 92, 22],
+    [7520, -800, 24, 84], [8080, -800, 24, 84],
+  ];
+  for (const [x, z, w, d] of f2Shields) addShield(x, z, f2Top, w, d, 46, bunkerMat);
+
+  // Floor 3 (y = 432) corner overlook decks & N/S High Skywalk shields
+  const f3Shields: Array<[number, number, number, number]> = [
+    [6760, -1450, 96, 24], [6760, -150, 96, 24],
+    [8840, -1450, 96, 24], [8840, -150, 96, 24],
+    [7480, -1518, 120, 20], [8120, -1518, 120, 20],
+    [7480, -82, 120, 20], [8120, -82, 120, 20],
+    [7340, -1450, 22, 86], [8260, -1450, 22, 86],
+    [7340, -150, 22, 86], [8260, -150, 22, 86],
+  ];
+  for (const [x, z, w, d] of f3Shields) addShield(x, z, f3Top, w, d, 46);
+
+  // Floor 4 (y = 576) Apex Crow's Nest side & ramp-entry shields
+  const f4Shields: Array<[number, number, number, number]> = [
+    [7690, -960, 22, 110], [7910, -960, 22, 110],
+    [7690, -640, 22, 110], [7910, -640, 22, 110],
+    [7800, -980, 96, 20], [7800, -620, 96, 20],
+  ];
+  for (const [x, z, w, d] of f4Shields) addShield(x, z, f4Top, w, d, 46, bunkerMat);
 
   // Overhead sign banner marking the arena
   const banner = new THREE.Mesh(
