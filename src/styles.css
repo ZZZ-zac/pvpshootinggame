@@ -32,3 +32,12 @@
 .round-banner.team-blue{border-color:#6cb0ff}.round-banner.team-blue strong{color:#8dc4ff}
 .round-banner.team-gold{border-color:#f2c15a}.round-banner.team-gold strong{color:#f5ce78}
 @keyframes banner-pop{0%{opacity:0;transform:translate(-50%,-8px) scale(.96)}10%,80%{opacity:1;transform:translate(-50%,0) scale(1)}100%{opacity:0;transform:translate(-50%,6px)}}
+.crosshair{--bloom:0px}
+.crosshair i:nth-child(1){left:calc(-13px - var(--gap) - var(--bloom))}
+.crosshair i:nth-child(2){left:calc(5px + var(--gap) + var(--bloom))}
+.crosshair i:nth-child(3){top:calc(-13px - var(--gap) - var(--bloom))}
+.crosshair i:nth-child(4){top:calc(5px + var(--gap) + var(--bloom))}
+.crosshair.snap i{filter:brightness(1.45) drop-shadow(0 0 3px #75e58b)}
+.damage-arc{position:absolute;left:50%;top:50%;width:180px;height:180px;margin:-90px 0 0 -90px;border-radius:50%;border:5px solid transparent;border-top-color:rgba(255,68,58,.92);box-shadow:inset 0 14px 18px -12px rgba(255,58,48,.65);opacity:0;pointer-events:none;transform:rotate(var(--dmg-angle,0deg))}
+.damage-arc.active{animation:dmg-arc-fade .55s ease-out forwards}
+@keyframes dmg-arc-fade{0%{opacity:1}100%{opacity:0}}

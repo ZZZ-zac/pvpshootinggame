@@ -132,6 +132,8 @@ export interface RemoteAvatar {
   smoothVy: number;
   wasAirborne: boolean;
   landDip: number;
+  hitFlinch: number;
+  hitFlashUntil: number;
   lastAnimPos: THREE.Vector3;
 }
 
@@ -518,6 +520,8 @@ export class PvPNetwork {
       const target = this.avatars.get(msg.toId);
       if (target) {
         target.hp = Math.max(0, target.hp - msg.damage);
+        target.hitFlinch = 1;
+        target.hitFlashUntil = performance.now() + 90;
         if (msg.killed) {
           target.alive = false;
           target.deathAt = performance.now();
@@ -592,6 +596,8 @@ export class PvPNetwork {
     const avatar = this.avatars.get(toId);
     if (avatar) {
       avatar.hp = Math.max(0, avatar.hp - damage);
+      avatar.hitFlinch = 1;
+      avatar.hitFlashUntil = performance.now() + 90;
       if (killed) {
         avatar.alive = false;
         avatar.deathAt = performance.now();
@@ -765,6 +771,8 @@ export class PvPNetwork {
       smoothVy: 0,
       wasAirborne: false,
       landDip: 0,
+      hitFlinch: 0,
+      hitFlashUntil: 0,
       lastAnimPos: new THREE.Vector3(spawn.x, 0, spawn.z),
     };
     this.avatars.set(id, avatar);
@@ -887,13 +895,17 @@ export class PvPNetwork {
         const runBob = Math.abs(stride) * 2.4 * moveFactor * (1 - airBlend);
         const dipOffset = -avatar.landDip * 4.5;
         avatar.torso.position.y = runBob + idleBreath * (1 - moveFactor) + dipOffset;
-        avatar.torso.rotation.x += (fwdFactor * -0.11 + (airborne ? -0.07 : 0) + this.landDipOffset(avatar.landDip) + clampedPitch * 0.16 - avatar.torso.rotation.x) * legLerp;
+        avatar.torso.rotation.x += (fwdFactor * -0.11 + (airborne ? -0.07 : 0) + this.landDipOffset(avatar.landDip) + clampedPitch * 0.16 - avatar.hitFlinch * 0.3 - avatar.torso.rotation.x) * legLerp;
+        avatar.hitFlinch = Math.max(0, avatar.hitFlinch - dt * 9.5);
         avatar.torso.rotation.z += (-strafeFactor * 0.095 - avatar.torso.rotation.z) * legLerp;
         avatar.torso.rotation.y += (stride * moveFactor * 0.1 * (1 - airBlend) - avatar.torso.rotation.y) * legLerp;
 
         avatar.lastAnimPos.copy(avatar.group.position);
       }
 
+      // Brief emissive flash on hit (per-avatar via scale/tint-safe material swap would share mats, so use subtle torso pulse)
+      const flashing = avatar.alive && now < avatar.hitFlashUntil;
+      avatar.torso.scale.setScalar(flashing ? 1.045 : 1);
       if (avatar.alive) {
         avatar.group.rotation.z = 0;
         avatar.group.visible = true;

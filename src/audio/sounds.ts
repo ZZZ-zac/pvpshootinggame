@@ -332,10 +332,25 @@ export class TrainingAudio {
     this.noiseBurst(duration * 0.9, Math.max(3200, centerFreq * 1.85), Math.max(2800, centerFreq * 1.55), 0.7, volume * 0.6, delay + 0.004, 'highpass', 1.4, dest);
   }
 
-  shot(weaponId: WeaponId = 'awp'): void {
+  shot(weaponId: WeaponId = 'awp', volumeScale = 1, lowpassHz?: number): void {
     const context = this.context;
-    const out = this.output;
-    if (!context || !out || this.muted) return;
+    const baseOut = this.output;
+    if (!context || !baseOut || this.muted) return;
+    const vol = Math.max(0.06, Math.min(1, volumeScale));
+    let out: AudioNode = baseOut;
+    if (vol < 0.99 || lowpassHz !== undefined) {
+      const g = context.createGain();
+      g.gain.setValueAtTime(vol, context.currentTime);
+      if (lowpassHz !== undefined) {
+        const lp = context.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(Math.max(260, lowpassHz), context.currentTime);
+        g.connect(lp).connect(baseOut);
+      } else {
+        g.connect(baseOut);
+      }
+      out = g;
+    }
     if (weaponId === 'katana') {
       const now = context.currentTime;
       const dur = 0.22;
@@ -391,7 +406,7 @@ export class TrainingAudio {
     source.start(now);
 
     // 2. CS2 supersonic transient crack
-    this.noiseBurst(p.crackDur, p.crackFreq, p.crackFreq * 0.45, p.crackQ, p.crackVol, 0, 'bandpass', 2.8);
+    this.noiseBurst(p.crackDur, p.crackFreq, p.crackFreq * 0.45, p.crackQ, p.crackVol, 0, 'bandpass', 2.8, out);
 
     // 3. Heavy sub-bass drop (chest-punch weight)
     const sub = context.createOscillator();
@@ -421,10 +436,10 @@ export class TrainingAudio {
     body.stop(now + p.bodyDur + 0.02);
 
     // 5. Crisp steel bolt/slide action clack
-    this.metalClink(p.mechFreq, 0.036, p.mechVol, p.mechDelay);
+    this.metalClink(p.mechFreq, 0.036, p.mechVol, p.mechDelay, out);
 
     // 6. Distant arena echo tail
-    this.noiseBurst(p.echoDur, p.echoFreq, Math.max(90, p.echoFreq * 0.35), 0.7, p.echoVol, 0.028, 'lowpass', 1.8);
+    this.noiseBurst(p.echoDur, p.echoFreq, Math.max(90, p.echoFreq * 0.35), 0.7, p.echoVol, 0.028, 'lowpass', 1.8, out);
   }
 
   tone(frequency: number, duration: number, volume: number, delay = 0): void {
@@ -753,5 +768,25 @@ export class TrainingAudio {
       this.windGain.gain.setTargetAtTime(targetGain, now, 0.18);
       this.windFilter.frequency.setTargetAtTime(targetFreq, now, 0.22);
     }
+  }
+
+  // Tiny metallic brass shell bounce tink on metal skywalk vs. concrete floor
+  shellClink(metal: boolean, intensity = 1): void {
+    if (!this.context || !this.output || this.muted) return;
+    const k = Math.max(0.2, Math.min(1.2, intensity));
+    const freq = (metal ? 3200 : 2100) + Math.random() * 650;
+    this.metalClink(freq, 0.042, (metal ? 0.055 : 0.036) * k);
+  }
+
+  // Subtle metallic ring cue when firing the last 25% of a magazine
+  lowAmmo(): void {
+    if (!this.context || !this.output || this.muted) return;
+    this.metalClink(2400, 0.045, 0.042, 0.02);
+  }
+
+  // Crisp dry-fire click when attempting to shoot an empty magazine
+  dryFire(): void {
+    if (!this.context || !this.output || this.muted) return;
+    this.metalClink(1550, 0.026, 0.09);
   }
 }

@@ -70,6 +70,11 @@ let prevVelY = 0;
 let fovBump = 0;
 let lastAuraMoteAt = 0;
 let muzzleFlashUntil = 0;
+let camRoll = 0;
+let crosshairBloom = 0;
+let hitstopUntil = 0;
+let slashNudgeX = 0;
+let slashNudgeY = 0;
 let fpsFrames = 0;
 let fpsLastSample = nowMs();
 let currentFps = 0;
@@ -289,10 +294,24 @@ const pvp = new PvPNetwork(scene, {
   onScoreUpdate: (scores, round, visible) => ui.setPvpScoreboard(scores, round, visible),
   onRemoteShot: (msg) => {
     spawnTracer(new THREE.Vector3(msg.ox, msg.oy, msg.oz), new THREE.Vector3(msg.tx, msg.ty, msg.tz));
-    audio.shot(msg.weapon);
+    const listenerPos = player.camera.getWorldPosition(new THREE.Vector3());
+    const dist = listenerPos.distanceTo(new THREE.Vector3(msg.ox, msg.oy, msg.oz));
+    const vol = Math.max(0.08, Math.min(1, 1 - dist / 2800));
+    const lp = Math.max(480, 7200 - dist * 2.2);
+    audio.shot(msg.weapon, vol, lp);
   },
   onLocalHit: (msg) => {
     if (!pvp.localAlive) return;
+    const attacker = pvp.getAvatar(msg.fromId);
+    if (attacker) {
+      const dx = attacker.group.position.x - player.position.x;
+      const dz = attacker.group.position.z - player.position.z;
+      const worldAngle = Math.atan2(dx, dz);
+      const forwardAngle = Math.atan2(-Math.sin(player.yaw), -Math.cos(player.yaw));
+      let relDeg = ((forwardAngle - worldAngle) * 180) / Math.PI;
+      relDeg = ((((relDeg + 180) % 360) + 360) % 360) - 180;
+      ui.showDamageDirection(relDeg);
+    }
     pvp.localHp = Math.max(0, pvp.localHp - msg.damage);
     if (pvp.localHp <= 0 || msg.killed) {
       fireHeld = false;
@@ -691,6 +710,8 @@ const spawnSwordQi = (slashIndex: 0 | 1): void => {
   });
 
   fovBump += 1.6;
+  slashNudgeX += slashIndex === 0 ? 1.4 : -1.4;
+  slashNudgeY += 0.35;
   audio.shot('katana');
   stats.shots++;
 };
@@ -786,6 +807,14 @@ const performKatanaMeleeSlash = (): void => {
   katanaMeleeDir = katanaMeleeNextIndex;
   katanaMeleeNextIndex = ((katanaMeleeNextIndex + 1) % 3) as 0 | 1 | 2;
   katanaInspectStart = 0;
+  if (katanaMeleeDir === 0) {
+    slashNudgeX += 1.25;
+  } else if (katanaMeleeDir === 1) {
+    slashNudgeX -= 1.15;
+    slashNudgeY += 0.7;
+  } else {
+    slashNudgeY -= 1.3;
+  }
   stats.shots++;
   audio.shot('katana');
 
@@ -881,6 +910,7 @@ const performKatanaMeleeSlash = (): void => {
   }
 
   if (hitCount > 0) {
+    if (anyKilled) hitstopUntil = nowMs() + 30;
     audio.hit(anyKilled, false);
   } else {
     coverRay.set(origin, forward);
@@ -894,7 +924,12 @@ const performKatanaMeleeSlash = (): void => {
 };
 
 const fire = (): void => {
-  if (!weapon.canFire) return;
+  if (!weapon.canFire) {
+    if (!weapon.def.melee && weapon.ammo === 0 && weapon.phase === 'EMPTY') {
+      audio.dryFire();
+    }
+    return;
+  }
   if (pvp.connected && !pvp.localAlive) return;
   const isMelee = Boolean(weapon.def.melee);
   if (isMelee) {
@@ -929,7 +964,12 @@ const fire = (): void => {
   boltSoundPlayed = false;
   muzzleFlashUntil = nowMs() + 55;
   fovBump += weapon.def.id === 'awp' ? 1.8 : 0.35;
+  camRoll += (Math.random() > 0.5 ? 1 : -1) * (weapon.def.id === 'awp' ? 0.0078 : weapon.def.id === 'deagle' ? 0.0056 : 0.0014);
+  crosshairBloom = Math.min(12, crosshairBloom + (weapon.def.id === 'awp' ? 6.5 : weapon.def.id === 'deagle' ? 4.5 : 2.2));
   audio.shot(weapon.def.id);
+  if (weapon.def.magazine >= 5 && weapon.ammo > 0 && weapon.ammo <= Math.ceil(weapon.def.magazine * 0.25)) {
+    audio.lowAmmo();
+  }
   const result = traceShot(
     origin,
     aimQuat,
@@ -1256,6 +1296,7 @@ const updateEffects = (now: number, dt: number): void => {
     if (s.mesh.position.y <= s.radius) {
       s.mesh.position.y = s.radius;
       if (s.vel.y < -18 && s.bounces < 3) {
+        audio.shellClink(currentBay === 'pvp' && s.mesh.position.y >= 136, Math.min(1.1, Math.abs(s.vel.y) / 160));
         s.vel.y = -s.vel.y * 0.42;
         s.vel.x *= 0.68;
         s.vel.z *= 0.68;
@@ -1376,6 +1417,7 @@ const updateEffects = (now: number, dt: number): void => {
           spawnQiBurst(impactPos, w.group.quaternion, 1.15);
           const damage = target.applyDamage(SWORD_QI_DAMAGE, simulationTime);
           if (damage.killed) {
+            hitstopUntil = now + 30;
             stats.kills++;
             stats.streak++;
             stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
@@ -1420,6 +1462,7 @@ const updateEffects = (now: number, dt: number): void => {
           ui.showShot({ damage: SWORD_QI_DAMAGE, killed, part, qi: true });
           stats.hits++;
           if (killed) {
+            hitstopUntil = now + 30;
             stats.kills++;
             stats.streak++;
             stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
@@ -1439,8 +1482,25 @@ const render = (alpha: number): void => {
   const frameDt = Math.min(0.1, Math.max(0, (now - lastRenderTime) / 1000));
   lastRenderTime = now;
   const tickDuration = 1000 / settings.tickRate;
+  const inHitstop = now < hitstopUntil;
   player.syncCamera(alpha);
-  spawner.setTime(simulationTime + alpha * tickDuration, settings, true);
+  if (!inHitstop) {
+    spawner.setTime(simulationTime + alpha * tickDuration, settings, true);
+  }
+  const decay = Math.min(1, frameDt * 14);
+  camRoll += (0 - camRoll) * decay;
+  if (Math.abs(camRoll) < 0.0001) camRoll = 0;
+  crosshairBloom += (0 - crosshairBloom) * Math.min(1, frameDt * 16);
+  if (crosshairBloom < 0.05) crosshairBloom = 0;
+  slashNudgeX += (0 - slashNudgeX) * decay;
+  slashNudgeY += (0 - slashNudgeY) * decay;
+  if (Math.abs(slashNudgeX) < 0.01) slashNudgeX = 0;
+  if (Math.abs(slashNudgeY) < 0.01) slashNudgeY = 0;
+  const camMoveFrac = player.grounded ? Math.min(1, player.horizontalSpeed / 220) : 0;
+  const footfallDip = Math.abs(Math.sin(bobPhase)) * -0.45 * camMoveFrac;
+  player.camera.position.x += slashNudgeX;
+  player.camera.position.y += footfallDip + slashNudgeY;
+  player.camera.rotation.z += camRoll;
 
   // Instant scope snap matching CS2 (no framerate-dependent lerp) + subtle unscoped FOV micro-bump
   fovBump += (0 - fovBump) * Math.min(1, frameDt * 12);
@@ -2336,8 +2396,10 @@ const render = (alpha: number): void => {
     gunModel.bolt.position.z = 2.8 + pull * 5.4;
   }
 
-  updateEffects(now, frameDt);
-  pvp.update(frameDt, now);
+  if (!inHitstop) {
+    updateEffects(now, frameDt);
+    pvp.update(frameDt, now);
+  }
   pvp.sendState({
     x: player.position.x,
     y: player.position.y,
@@ -2356,6 +2418,7 @@ const render = (alpha: number): void => {
     ? (!player.grounded ? 4.5 : isAccurate ? 0 : Math.min(4.5, Math.max(0.5, (player.horizontalSpeed - CS2.accurateStopSpeed) / 14)))
     : 0;
   ui.setScope(scoped ? 1 : 0, blurPx);
+  ui.setCrosshairBloom(crosshairBloom);
 
   fpsFrames++;
   const fpsElapsed = now - fpsLastSample;

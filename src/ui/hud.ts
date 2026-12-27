@@ -62,6 +62,9 @@ export class TrainingUI {
   private hitTimer = 0;
   private missTimer = 0;
   private toastTimer = 0;
+  private snapTimer = 0;
+  private wasAccurate = false;
+  private damageArcTimer = 0;
   private keybinds: Keybinds = { ...DEFAULT_KEYBINDS };
   private listeningAction: KeybindAction | null = null;
   private readonly modeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-mode]'));
@@ -319,6 +322,22 @@ export class TrainingUI {
     this.missTimer = window.setTimeout(() => crosshair.classList.remove('miss'), 110);
   }
 
+  setCrosshairBloom(px: number): void {
+    const crosshair = element('crosshair');
+    crosshair.style.setProperty('--bloom', `${Math.max(0, px).toFixed(2)}px`);
+  }
+
+  showDamageDirection(angleDeg: number): void {
+    const arc = document.getElementById('damage-arc');
+    if (!arc) return;
+    arc.style.setProperty('--dmg-angle', `${angleDeg.toFixed(1)}deg`);
+    arc.classList.remove('active');
+    void arc.offsetWidth;
+    arc.classList.add('active');
+    window.clearTimeout(this.damageArcTimer);
+    this.damageArcTimer = window.setTimeout(() => arc.classList.remove('active'), 560);
+  }
+
   update(data: {
     ammo: number; reserve: number; phase: WeaponPhase; speed: number;
     accurate: boolean; crouching: boolean; walking: boolean; grounded: boolean; spreadDeg: number;
@@ -376,6 +395,15 @@ export class TrainingUI {
     crosshair.classList.toggle('inaccurate', !data.accurate);
     const dynamicGap = Math.min(18, Math.max(0, (data.spreadDeg - 0.15) * 4.2));
     crosshair.style.setProperty('--gap', `${dynamicGap.toFixed(1)}px`);
+    const nowAccurate = data.grounded && data.accurate;
+    if (nowAccurate && !this.wasAccurate) {
+      crosshair.classList.remove('snap');
+      void crosshair.offsetWidth;
+      crosshair.classList.add('snap');
+      window.clearTimeout(this.snapTimer);
+      this.snapTimer = window.setTimeout(() => crosshair.classList.remove('snap'), 130);
+    }
+    this.wasAccurate = nowAccurate;
 
     for (const button of this.modeButtons) {
       button.classList.toggle('active', data.groups[button.dataset.mode as TargetMode].enabled);

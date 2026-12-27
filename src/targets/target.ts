@@ -32,6 +32,9 @@ export class Target {
   private smoothVy = 0;
   private wasAirborne = false;
   private landDip = 0;
+  private hitFlinch = 0;
+  private hitFlashUntil = 0;
+  private flashSavedMats: { mat: THREE.MeshStandardMaterial; emissive: number; intensity: number }[] = [];
 
   constructor(scene: THREE.Scene, id: number, mode: TargetMode, index: number) {
     const model = createTargetModel(mode);
@@ -151,9 +154,19 @@ export class Target {
         const runBob = Math.abs(stride) * 2.4 * moveFactor * (1 - airBlend);
         const dipOffset = -this.landDip * 4.5;
         this.anim.torso.position.y = runBob + idleBreath * (1 - moveFactor) + dipOffset;
-        this.anim.torso.rotation.x += (fwdFactor * 0.11 + (airborne ? -0.08 : 0) + this.landDip * 0.09 - this.anim.torso.rotation.x) * legLerp;
+        this.anim.torso.rotation.x += (fwdFactor * 0.11 + (airborne ? -0.08 : 0) + this.landDip * 0.09 - this.hitFlinch * 0.28 - this.anim.torso.rotation.x) * legLerp;
         this.anim.torso.rotation.z += (-strafeFactor * 0.095 - this.anim.torso.rotation.z) * legLerp;
         this.anim.torso.rotation.y += (stride * moveFactor * 0.12 * (1 - airBlend) - this.anim.torso.rotation.y) * legLerp;
+        this.hitFlinch = Math.max(0, this.hitFlinch - dt * 9.5);
+
+        // Restore emissive flash after brief damage pop
+        if (this.flashSavedMats.length > 0 && time >= this.hitFlashUntil) {
+          for (const saved of this.flashSavedMats) {
+            saved.mat.emissive.setHex(saved.emissive);
+            saved.mat.emissiveIntensity = saved.intensity;
+          }
+          this.flashSavedMats.length = 0;
+        }
 
         this.lastX = pose.x;
         this.lastY = pose.y;
@@ -192,6 +205,31 @@ export class Target {
       this.visibleSince = undefined;
       this.simulationExposed = false;
       for (const hitbox of this.hitboxes) hitbox.mesh.userData.disabled = true;
+      if (this.flashSavedMats.length > 0) {
+        for (const saved of this.flashSavedMats) {
+          saved.mat.emissive.setHex(saved.emissive);
+          saved.mat.emissiveIntensity = saved.intensity;
+        }
+        this.flashSavedMats.length = 0;
+      }
+    } else {
+      // Tactile non-lethal hit flinch & brief white emissive pop
+      this.hitFlinch = 1;
+      this.hitFlashUntil = time + 85;
+      if (this.flashSavedMats.length === 0) {
+        const seen = new Set<THREE.MeshStandardMaterial>();
+        this.group.traverse((obj) => {
+          if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial && obj.material.visible && obj.material.opacity > 0.5) {
+            const mat = obj.material;
+            if (!seen.has(mat)) {
+              seen.add(mat);
+              this.flashSavedMats.push({ mat, emissive: mat.emissive.getHex(), intensity: mat.emissiveIntensity });
+              mat.emissive.setHex(0xffffff);
+              mat.emissiveIntensity = 0.65;
+            }
+          }
+        });
+      }
     }
     return { damage, killed, hp: this.health, reactionMs };
   }
