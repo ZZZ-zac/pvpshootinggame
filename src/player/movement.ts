@@ -18,6 +18,16 @@ const colliderTopAt = (box: Collider, z: number): number => {
   return y0 + (y1 - y0) * t;
 };
 
+const colliderBottomAt = (box: Collider, z: number): number => {
+  if (!box.slopeZ) return box.minY;
+  const top = colliderTopAt(box, z);
+  const run = Math.abs(box.slopeZ.z1 - box.slopeZ.z0);
+  const rise = Math.abs(box.slopeZ.y1 - box.slopeZ.y0);
+  const cosAngle = run / Math.max(1, Math.hypot(run, rise));
+  const slabThick = 12; // matches pvpmap ramp thickness (10) with small safety margin
+  return Math.max(box.minY, top - slabThick / cosAngle);
+};
+
 export interface MotionState {
   position: { x: number; y: number; z: number };
   velocity: { x: number; y: number; z: number };
@@ -37,7 +47,8 @@ const horizontalOverlap = (state: MotionState, box: Collider): boolean => {
 const verticalOverlap = (state: MotionState, box: Collider, height = currentHeight(state)): boolean => {
   const feet = state.position.y - state.eyeHeight;
   const top = colliderTopAt(box, state.position.z);
-  return feet < top - 0.01 && feet + height > box.minY + 0.01;
+  const bottom = colliderBottomAt(box, state.position.z);
+  return feet < top - 0.01 && feet + height > bottom + 0.01;
 };
 
 const canStandUp = (state: MotionState, colliders: Collider[]): boolean => {
@@ -86,7 +97,8 @@ const hasHeadroom = (state: MotionState, feetY: number, height: number, collider
   for (const other of colliders) {
     if (!horizontalOverlap(state, other)) continue;
     const top = colliderTopAt(other, state.position.z);
-    if (feetY < top - 0.01 && feetY + height > other.minY + 0.01) return false;
+    const bottom = colliderBottomAt(other, state.position.z);
+    if (feetY < top - 0.01 && feetY + height > bottom + 0.01) return false;
   }
   return true;
 };
@@ -113,7 +125,14 @@ const moveWithCollisions = (state: MotionState, dx: number, dy: number, dz: numb
     for (const box of colliders) {
       if (!horizontalOverlap(state, box) || !verticalOverlap(state, box, height)) continue;
       if (wasGrounded && tryStepUp(state, box, startFeet, height, colliders)) continue;
-      if (box.slopeZ) continue;
+      if (box.slopeZ) {
+        // Allow walking smoothly onto/along the top surface; block clipping underneath
+        const topAtZ = colliderTopAt(box, p.z);
+        if (startFeet >= topAtZ - CS2.stepHeight) continue;
+        p.x = prevX;
+        state.velocity.x = 0;
+        continue;
+      }
       // Push out along the nearest X face (prevents teleporting across wide slabs when overlapping)
       const penMin = (p.x + hw) - box.minX;
       const penMax = box.maxX - (p.x - hw);
@@ -132,7 +151,14 @@ const moveWithCollisions = (state: MotionState, dx: number, dy: number, dz: numb
     for (const box of colliders) {
       if (!horizontalOverlap(state, box) || !verticalOverlap(state, box, height)) continue;
       if (wasGrounded && tryStepUp(state, box, startFeet, height, colliders)) continue;
-      if (box.slopeZ) continue;
+      if (box.slopeZ) {
+        // Allow walking smoothly onto/along the top surface; block clipping underneath
+        const topAtZ = colliderTopAt(box, p.z);
+        if (startFeet >= topAtZ - CS2.stepHeight) continue;
+        p.z = prevZ;
+        state.velocity.z = 0;
+        continue;
+      }
       // Push out along the nearest Z face (prevents teleporting from Z=115 to Z=-1716 across balcony slabs!)
       const penMin = (p.z + hw) - box.minZ;
       const penMax = box.maxZ - (p.z - hw);
@@ -150,16 +176,17 @@ const moveWithCollisions = (state: MotionState, dx: number, dy: number, dz: numb
   for (const box of colliders) {
     if (!horizontalOverlap(state, box)) continue;
     const top = colliderTopAt(box, p.z);
+    const bottom = colliderBottomAt(box, p.z);
     const feet = p.y - state.eyeHeight;
     const head = feet + height;
     const snapDown = box.slopeZ && wasGrounded && dy <= 0 && feet > top && feet - top <= CS2.stepHeight;
     const onSlopeTop = !box.slopeZ || startFeet >= top - CS2.stepHeight;
-    if ((dy <= 0 && feet <= top && head > box.minY && onSlopeTop) || snapDown) {
+    if ((dy <= 0 && feet <= top && head > bottom && onSlopeTop) || snapDown) {
       p.y = top + state.eyeHeight;
       state.velocity.y = 0;
       state.grounded = true;
-    } else if (dy > 0 && head >= box.minY && feet < box.minY && !box.slopeZ) {
-      p.y = box.minY - height + state.eyeHeight;
+    } else if (dy > 0 && head >= bottom && feet < bottom && startFeet < bottom) {
+      p.y = bottom - height + state.eyeHeight;
       state.velocity.y = 0;
     }
   }
