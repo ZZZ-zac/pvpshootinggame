@@ -22,10 +22,16 @@ export class Target {
   private respawnDelay = 900;
   private readonly deathPosition = new THREE.Vector3();
   private lastX = 0;
+  private lastY = 0;
   private lastZ = 0;
   private lastAnimTime?: number;
   private movePhase = 0;
   private smoothSpeed = 0;
+  private smoothVx = 0;
+  private smoothVz = 0;
+  private smoothVy = 0;
+  private wasAirborne = false;
+  private landDip = 0;
 
   constructor(scene: THREE.Scene, id: number, mode: TargetMode, index: number) {
     const model = createTargetModel(mode);
@@ -64,9 +70,11 @@ export class Target {
         this.respawn();
         justRespawned = true;
       } else {
+        const fallT = Math.min(1, elapsed / 520);
+        const fallEase = 1 - Math.pow(1 - fallT, 3);
         this.group.position.copy(this.deathPosition);
-        this.group.position.y -= Math.min(18, elapsed * 0.035);
-        this.group.rotation.z = Math.min(Math.PI / 2, (elapsed / 600) * (Math.PI / 2));
+        this.group.position.y -= Math.min(18, fallEase * 18);
+        this.group.rotation.z = fallEase * (Math.PI / 2);
         this.group.visible = elapsed < this.respawnDelay;
         this.group.updateMatrixWorld(true);
         return;
@@ -76,35 +84,79 @@ export class Target {
     this.group.position.set(pose.x, pose.y, pose.z);
     this.group.rotation.z = 0;
 
-    // Body moving animation (leg stride, arm swing, torso bob & subtle strafe lean)
+    // Articulated body movement animation (stride, strafe side-step, torso twist/lean, jump tuck & landing dip)
     if (this.lastAnimTime === undefined) {
       this.lastX = pose.x;
+      this.lastY = pose.y;
       this.lastZ = pose.z;
       this.lastAnimTime = time;
     } else {
       const dt = Math.min(0.1, Math.max(0, (time - this.lastAnimTime) / 1000));
       if (dt > 0.0005) {
         const dx = pose.x - this.lastX;
+        const dy = pose.y - this.lastY;
         const dz = pose.z - this.lastZ;
         const dist = Math.hypot(dx, dz);
-        const instSpeed = dist < 120 ? dist / dt : 0; // ignore teleports
-        this.smoothSpeed += (instSpeed - this.smoothSpeed) * Math.min(1, dt * 10);
+        const instVx = dist < 120 ? dx / dt : 0;
+        const instVz = dist < 120 ? dz / dt : 0;
+        const instVy = Math.abs(dy) < 120 ? dy / dt : 0;
+        const instSpeed = Math.hypot(instVx, instVz);
+        const smooth = Math.min(1, dt * 11);
+        this.smoothVx += (instVx - this.smoothVx) * smooth;
+        this.smoothVz += (instVz - this.smoothVz) * smooth;
+        this.smoothVy += (instVy - this.smoothVy) * Math.min(1, dt * 14);
+        this.smoothSpeed += (instSpeed - this.smoothSpeed) * smooth;
+
+        const airborne = Math.abs(this.smoothVy) > 55;
+        if (this.wasAirborne && !airborne) {
+          this.landDip = Math.min(1, Math.max(this.landDip, 0.85));
+        }
+        this.wasAirborne = airborne;
+        this.landDip = Math.max(0, this.landDip - dt * 3.8);
+
         const moveFactor = Math.min(1, this.smoothSpeed / 120);
-        if (moveFactor > 0.03) {
-          this.movePhase += (4.5 + moveFactor * 7.0) * dt;
+        const fwdFactor = Math.max(-1, Math.min(1, -this.smoothVz / 120));
+        const strafeFactor = Math.max(-1, Math.min(1, this.smoothVx / 120));
+        if (moveFactor > 0.03 && !airborne) {
+          this.movePhase += (4.8 + moveFactor * 7.8) * dt;
         }
         const stride = Math.sin(this.movePhase);
-        const swing = moveFactor * 0.58;
-        this.anim.legLeft.rotation.x = stride * swing;
-        this.anim.legRight.rotation.x = -stride * swing;
-        this.anim.armLeft.rotation.x = -stride * swing * 0.65;
-        this.anim.armRight.rotation.x = stride * swing * 0.65;
-        const idleBreath = Math.sin(time * 0.0028 + this.index) * 0.55;
-        this.anim.torso.position.y = Math.abs(stride) * 2.1 * moveFactor + idleBreath * (1 - moveFactor);
-        const strafeLean = Math.max(-0.08, Math.min(0.08, -(dx / Math.max(0.01, dt)) * 0.00045));
-        this.anim.torso.rotation.z = strafeLean;
+        const swing = moveFactor * 0.6;
+        const airBlend = airborne ? 1 : 0;
+
+        // Legs: forward/back stride blended with outward strafe flare and mid-air tuck
+        const legStrafe = stride * Math.abs(strafeFactor) * 0.2;
+        const targetLegLX = airborne ? -0.38 : stride * swing * (0.45 + 0.55 * Math.abs(fwdFactor));
+        const targetLegRX = airborne ? 0.26 : -stride * swing * (0.45 + 0.55 * Math.abs(fwdFactor));
+        const targetLegLZ = airborne ? -0.06 : strafeFactor * 0.1 + legStrafe;
+        const targetLegRZ = airborne ? 0.06 : strafeFactor * 0.1 - legStrafe;
+        const legLerp = Math.min(1, dt * 14);
+        this.anim.legLeft.rotation.x += (targetLegLX - this.anim.legLeft.rotation.x) * legLerp;
+        this.anim.legRight.rotation.x += (targetLegRX - this.anim.legRight.rotation.x) * legLerp;
+        this.anim.legLeft.rotation.z += (targetLegLZ - this.anim.legLeft.rotation.z) * legLerp;
+        this.anim.legRight.rotation.z += (targetLegRZ - this.anim.legRight.rotation.z) * legLerp;
+
+        // Arms: counter-swing with slight inward athletic tuck & airborne balance
+        const targetArmLX = airborne ? 0.34 : -stride * swing * 0.72;
+        const targetArmRX = airborne ? -0.26 : stride * swing * 0.72;
+        const targetArmLZ = airborne ? 0.2 : -0.05 + Math.abs(stride) * 0.04 * moveFactor;
+        const targetArmRZ = airborne ? -0.2 : 0.05 - Math.abs(stride) * 0.04 * moveFactor;
+        this.anim.armLeft.rotation.x += (targetArmLX - this.anim.armLeft.rotation.x) * legLerp;
+        this.anim.armRight.rotation.x += (targetArmRX - this.anim.armRight.rotation.x) * legLerp;
+        this.anim.armLeft.rotation.z += (targetArmLZ - this.anim.armLeft.rotation.z) * legLerp;
+        this.anim.armRight.rotation.z += (targetArmRZ - this.anim.armRight.rotation.z) * legLerp;
+
+        // Torso: bounce + idle breathing + landing dip + run pitch, strafe roll & hip counter-twist
+        const idleBreath = Math.sin(time * 0.0028 + this.index) * 0.6;
+        const runBob = Math.abs(stride) * 2.4 * moveFactor * (1 - airBlend);
+        const dipOffset = -this.landDip * 4.5;
+        this.anim.torso.position.y = runBob + idleBreath * (1 - moveFactor) + dipOffset;
+        this.anim.torso.rotation.x += (fwdFactor * 0.11 + (airborne ? -0.08 : 0) + this.landDip * 0.09 - this.anim.torso.rotation.x) * legLerp;
+        this.anim.torso.rotation.z += (-strafeFactor * 0.095 - this.anim.torso.rotation.z) * legLerp;
+        this.anim.torso.rotation.y += (stride * moveFactor * 0.12 * (1 - airBlend) - this.anim.torso.rotation.y) * legLerp;
 
         this.lastX = pose.x;
+        this.lastY = pose.y;
         this.lastZ = pose.z;
         this.lastAnimTime = time;
       }

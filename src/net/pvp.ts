@@ -108,6 +108,9 @@ export interface RemoteAvatar {
   hitboxes: THREE.Mesh[];
   targetPos: THREE.Vector3;
   targetYaw: number;
+  targetPitch: number;
+  smoothPitch: number;
+  smoothCrouch: number;
   hp: number;
   alive: boolean;
   crouch: boolean;
@@ -124,6 +127,11 @@ export interface RemoteAvatar {
   legRight: THREE.Group;
   movePhase: number;
   smoothSpeed: number;
+  smoothFwd: number;
+  smoothStrafe: number;
+  smoothVy: number;
+  wasAirborne: boolean;
+  landDip: number;
   lastAnimPos: THREE.Vector3;
 }
 
@@ -733,6 +741,9 @@ export class PvPNetwork {
       hitboxes,
       targetPos: new THREE.Vector3(spawn.x, 0, spawn.z),
       targetYaw: spawn.yaw,
+      targetPitch: 0,
+      smoothPitch: 0,
+      smoothCrouch: 0,
       hp: 100,
       alive: true,
       crouch: false,
@@ -749,6 +760,11 @@ export class PvPNetwork {
       legRight,
       movePhase: Math.random() * Math.PI * 2,
       smoothSpeed: 0,
+      smoothFwd: 0,
+      smoothStrafe: 0,
+      smoothVy: 0,
+      wasAirborne: false,
+      landDip: 0,
       lastAnimPos: new THREE.Vector3(spawn.x, 0, spawn.z),
     };
     this.avatars.set(id, avatar);
@@ -767,11 +783,14 @@ export class PvPNetwork {
     const eyeOffset = s.crouch ? 46 : 64;
     avatar.targetPos.set(s.x, s.y - eyeOffset, s.z);
     avatar.targetYaw = s.yaw;
+    avatar.targetPitch = s.pitch;
     // Snap immediately on first packet or large teleports (round respawn / bay switch)
     if (isNew || avatar.group.position.distanceToSquared(avatar.targetPos) > 350 * 350) {
       avatar.group.position.copy(avatar.targetPos);
       avatar.lastAnimPos.copy(avatar.targetPos);
       avatar.group.rotation.y = s.yaw;
+      avatar.smoothPitch = s.pitch;
+      avatar.smoothCrouch = s.crouch ? 1 : 0;
     }
     if (avatar.alive && !s.alive) avatar.deathAt = performance.now();
     avatar.hp = s.hp;
@@ -791,30 +810,87 @@ export class PvPNetwork {
     const lerpAlpha = Math.min(1, dt * 16);
     for (const avatar of this.avatars.values()) {
       avatar.group.position.lerp(avatar.targetPos, lerpAlpha);
-      let dy = avatar.targetYaw - avatar.group.rotation.y;
-      while (dy > Math.PI) dy -= Math.PI * 2;
-      while (dy < -Math.PI) dy += Math.PI * 2;
-      avatar.group.rotation.y += dy * lerpAlpha;
-      avatar.group.scale.y = avatar.crouch ? 0.75 : 1;
+      let dyaw = avatar.targetYaw - avatar.group.rotation.y;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      avatar.group.rotation.y += dyaw * lerpAlpha;
+
+      // Smooth crouch height blend instead of snapping
+      const crouchTarget = avatar.crouch ? 1 : 0;
+      avatar.smoothCrouch += (crouchTarget - avatar.smoothCrouch) * Math.min(1, dt * 14);
+      avatar.group.scale.y = 1 - avatar.smoothCrouch * 0.25;
+
+      // Smooth aim pitch tracking for weapon arm & upper torso
+      avatar.smoothPitch += (avatar.targetPitch - avatar.smoothPitch) * Math.min(1, dt * 14);
 
       if (dt > 0.0005 && avatar.alive) {
         const dx = avatar.group.position.x - avatar.lastAnimPos.x;
+        const dy = avatar.group.position.y - avatar.lastAnimPos.y;
         const dz = avatar.group.position.z - avatar.lastAnimPos.z;
         const dist = Math.hypot(dx, dz);
-        const instSpeed = dist < 120 ? dist / dt : 0;
-        avatar.smoothSpeed += (instSpeed - avatar.smoothSpeed) * Math.min(1, dt * 10);
+        const instVx = dist < 120 ? dx / dt : 0;
+        const instVz = dist < 120 ? dz / dt : 0;
+        const instVy = Math.abs(dy) < 120 ? dy / dt : 0;
+        const instSpeed = Math.hypot(instVx, instVz);
+
+        // Convert world velocity into avatar local space (forward = -Z in local frame)
+        const yaw = avatar.group.rotation.y;
+        const sinY = Math.sin(yaw);
+        const cosY = Math.cos(yaw);
+        const localFwd = -instVx * sinY - instVz * cosY;
+        const localStrafe = instVx * cosY - instVz * sinY;
+
+        const smooth = Math.min(1, dt * 11);
+        avatar.smoothSpeed += (instSpeed - avatar.smoothSpeed) * smooth;
+        avatar.smoothFwd += (localFwd - avatar.smoothFwd) * smooth;
+        avatar.smoothStrafe += (localStrafe - avatar.smoothStrafe) * smooth;
+        avatar.smoothVy += (instVy - avatar.smoothVy) * Math.min(1, dt * 14);
+
+        const airborne = Math.abs(avatar.smoothVy) > 55;
+        if (avatar.wasAirborne && !airborne) {
+          avatar.landDip = Math.min(1, Math.max(avatar.landDip, 0.85));
+        }
+        avatar.wasAirborne = airborne;
+        avatar.landDip = Math.max(0, avatar.landDip - dt * 3.8);
+
         const moveFactor = Math.min(1, avatar.smoothSpeed / 160);
-        if (moveFactor > 0.03) {
-          avatar.movePhase += (4.5 + moveFactor * 8.0) * dt;
+        const fwdFactor = Math.max(-1, Math.min(1, avatar.smoothFwd / 160));
+        const strafeFactor = Math.max(-1, Math.min(1, avatar.smoothStrafe / 160));
+        if (moveFactor > 0.03 && !airborne) {
+          avatar.movePhase += (4.8 + moveFactor * 8.2) * dt;
         }
         const stride = Math.sin(avatar.movePhase);
-        const swing = moveFactor * 0.62;
-        avatar.legLeft.rotation.x = stride * swing;
-        avatar.legRight.rotation.x = -stride * swing;
-        avatar.armLeft.rotation.x = -stride * swing * 0.62;
-        avatar.armRight.rotation.x = stride * swing * 0.25; // keep gun hand steadier while running
-        const idleBreath = Math.sin(now * 0.0028 + avatar.targetYaw) * 0.55;
-        avatar.torso.position.y = Math.abs(stride) * 2.2 * moveFactor + idleBreath * (1 - moveFactor);
+        const swing = moveFactor * 0.64;
+        const airBlend = airborne ? 1 : 0;
+        const legLerp = Math.min(1, dt * 14);
+
+        // Legs: forward/back stride blended with strafe side-step flare & mid-air tuck
+        const legStrafe = stride * Math.abs(strafeFactor) * 0.22;
+        const targetLegLX = airborne ? -0.4 : stride * swing * (0.42 + 0.58 * Math.abs(fwdFactor));
+        const targetLegRX = airborne ? 0.28 : -stride * swing * (0.42 + 0.58 * Math.abs(fwdFactor));
+        const targetLegLZ = airborne ? -0.06 : strafeFactor * 0.11 + legStrafe;
+        const targetLegRZ = airborne ? 0.06 : strafeFactor * 0.11 - legStrafe;
+        avatar.legLeft.rotation.x += (targetLegLX - avatar.legLeft.rotation.x) * legLerp;
+        avatar.legRight.rotation.x += (targetLegRX - avatar.legRight.rotation.x) * legLerp;
+        avatar.legLeft.rotation.z += (targetLegLZ - avatar.legLeft.rotation.z) * legLerp;
+        avatar.legRight.rotation.z += (targetLegRZ - avatar.legRight.rotation.z) * legLerp;
+
+        // Arms: support arm swings opposite stride; gun arm tracks aim pitch smoothly
+        const clampedPitch = Math.max(-0.85, Math.min(0.85, avatar.smoothPitch));
+        const targetArmLX = airborne ? 0.3 : -stride * swing * 0.58 + clampedPitch * 0.25;
+        const targetArmRX = clampedPitch * 0.85 + stride * swing * 0.16;
+        avatar.armLeft.rotation.x += (targetArmLX - avatar.armLeft.rotation.x) * legLerp;
+        avatar.armRight.rotation.x += (targetArmRX - avatar.armRight.rotation.x) * legLerp;
+
+        // Torso: bounce + idle breathing + landing dip + run pitch, strafe roll & hip counter-twist
+        const idleBreath = Math.sin(now * 0.0028 + avatar.targetYaw) * 0.6;
+        const runBob = Math.abs(stride) * 2.4 * moveFactor * (1 - airBlend);
+        const dipOffset = -avatar.landDip * 4.5;
+        avatar.torso.position.y = runBob + idleBreath * (1 - moveFactor) + dipOffset;
+        avatar.torso.rotation.x += (fwdFactor * -0.11 + (airborne ? -0.07 : 0) + this.landDipOffset(avatar.landDip) + clampedPitch * 0.16 - avatar.torso.rotation.x) * legLerp;
+        avatar.torso.rotation.z += (-strafeFactor * 0.095 - avatar.torso.rotation.z) * legLerp;
+        avatar.torso.rotation.y += (stride * moveFactor * 0.1 * (1 - airBlend) - avatar.torso.rotation.y) * legLerp;
+
         avatar.lastAnimPos.copy(avatar.group.position);
       }
 
@@ -823,7 +899,9 @@ export class PvPNetwork {
         avatar.group.visible = true;
       } else {
         const elapsed = now - avatar.deathAt;
-        avatar.group.rotation.z = Math.min(Math.PI / 2, (elapsed / 450) * (Math.PI / 2));
+        const fallT = Math.min(1, elapsed / 480);
+        const fallEase = 1 - Math.pow(1 - fallT, 3);
+        avatar.group.rotation.z = fallEase * (Math.PI / 2);
         avatar.group.visible = elapsed < 1800;
       }
       if (
@@ -838,5 +916,9 @@ export class PvPNetwork {
         avatar.lastTeamDrawn = avatar.team;
       }
     }
+  }
+
+  private landDipOffset(dip: number): number {
+    return dip * 0.09;
   }
 }
