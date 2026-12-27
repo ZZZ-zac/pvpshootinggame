@@ -571,18 +571,8 @@ export class TrainingUI {
 
     const movement = element('movement-state');
     const stance = !data.grounded ? '跳躍中' : data.crouching ? '蹲下' : data.walking ? '靜步' : data.accurate ? '精準' : '移動中';
-    setText('movement-state', data.accurate ? `${stance} · 可射擊` : `${stance} · ${Math.round(data.speed)} u/s`);
+    setText('movement-state', data.accurate ? `${stance} · 可射擊` : stance);
     movement.classList.toggle('stopped', data.accurate);
-
-    // Counter-strafe velocity bar (hidden when scoped or holding Katana)
-    const velBar = element('velocity-bar');
-    velBar.classList.toggle('hidden', data.scoped || data.isMelee);
-    if (!data.scoped && !data.isMelee) {
-      const pct = Math.min(100, (data.speed / 260) * 100);
-      element('velocity-fill').style.width = `${pct.toFixed(1)}%`;
-      velBar.classList.toggle('accurate', data.grounded && data.accurate);
-      setText('velocity-val', String(Math.round(data.speed)));
-    }
 
     setText('stat-kills', String(data.kills));
     setText('stat-shots', String(data.shots));
