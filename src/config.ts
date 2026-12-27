@@ -109,7 +109,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     id: 'ak47', label: 'AK-47', calibre: '7.62 MM', magazine: 30, reserve: 90,
     cycleTime: 0.1, singleCycleTime: 60 / 500, reloadTime: 2.43, deployTime: 1.0, // 600 RPM auto, 500 RPM single-shot
     maxSpeed: 215, scoped: false, bolt: false, auto: true,
-    baseDamage: 36, armorPenetration: 0.775, headshotMultiplier: 4.0, rangeModifier: 0.98, maxRange: 1500,
+    baseDamage: 36, armorPenetration: 0.775, headshotMultiplier: 4.0, rangeModifier: 0.98, maxRange: 2000,
     accurateSpeedRatio: 0.34,
     inaccuracyStand: 0.18, inaccuracyCrouch: 0.11, inaccuracyMove: 6.2, inaccuracyJump: 9.5,
     // Measured CS2 1.41.9.0 cumulative recoil (30 bullets, degrees, +pitch up, +yaw right)
@@ -130,7 +130,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     id: 'm4a1', label: 'M4A1-S', calibre: '5.56 MM', magazine: 20, reserve: 60, // post-Mar 2026: 3 spare mags
     cycleTime: 0.1, singleCycleTime: 60 / 500, reloadTime: 3.07, deployTime: 1.13, // 600 RPM auto, 500 RPM single-shot
     maxSpeed: 225, scoped: false, bolt: false, auto: true,
-    baseDamage: 38, armorPenetration: 0.70, headshotMultiplier: 3.48, rangeModifier: 0.94, maxRange: 1500,
+    baseDamage: 38, armorPenetration: 0.70, headshotMultiplier: 3.48, rangeModifier: 0.94, maxRange: 2000,
     accurateSpeedRatio: 0.34,
     inaccuracyStand: 0.12, inaccuracyCrouch: 0.08, inaccuracyMove: 5.0, inaccuracyJump: 8.5,
     // Measured CS2 1.41.9.0 cumulative recoil (20 bullets, degrees, +pitch up, +yaw right)
@@ -149,7 +149,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     id: 'm4a4', label: 'M4A4', calibre: '5.56 MM', magazine: 30, reserve: 120, // post-Mar 2026: 4 spare mags
     cycleTime: 0.09, singleCycleTime: 60 / 500, reloadTime: 3.07, deployTime: 1.13, // 667 RPM auto, 500 RPM single-shot
     maxSpeed: 225, scoped: false, bolt: false, auto: true,
-    baseDamage: 33, armorPenetration: 0.70, headshotMultiplier: 4.0, rangeModifier: 0.97, maxRange: 1500,
+    baseDamage: 33, armorPenetration: 0.70, headshotMultiplier: 4.0, rangeModifier: 0.97, maxRange: 2000,
     accurateSpeedRatio: 0.34,
     inaccuracyStand: 0.15, inaccuracyCrouch: 0.09, inaccuracyMove: 5.3, inaccuracyJump: 9.0,
     // Measured CS2 1.41.9.0 cumulative recoil (30 bullets, degrees, +pitch up, +yaw right)

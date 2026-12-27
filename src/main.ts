@@ -356,6 +356,11 @@ let vmWasGrounded = true;
 
 interface SwordQiWave {
   group: THREE.Group;
+  light: THREE.PointLight;
+  mats: THREE.MeshBasicMaterial[];
+  baseOpacities: number[];
+  sparkPoints: THREE.Points;
+  sparkMat: THREE.PointsMaterial;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   dir: THREE.Vector3;
@@ -364,52 +369,206 @@ interface SwordQiWave {
   hitTargetIds: Set<number>;
   hitPvpIds: Set<string>;
 }
+interface QiParticle {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  bornAt: number;
+  lifeMs: number;
+  baseScale: number;
+  grow: number;
+  spinZ: number;
+  baseOpacity: number;
+}
 const swordQiWaves: SwordQiWave[] = [];
-const qiOuterMat = new THREE.MeshBasicMaterial({
-  color: 0x1ea7ff,
-  transparent: true,
-  opacity: 0.72,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false,
-  side: THREE.DoubleSide,
-});
-const qiCoreMat = new THREE.MeshBasicMaterial({
-  color: 0xe6f8ff,
-  transparent: true,
-  opacity: 0.95,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false,
-  side: THREE.DoubleSide,
-});
+const qiParticles: QiParticle[] = [];
+const qiLight = new THREE.PointLight(0x3ec8ff, 0, 260);
+qiLight.position.set(0, -4, -36);
+player.camera.add(qiLight);
+let qiFlashUntil = 0;
 
-const buildSwordQiMesh = (tiltRad: number): THREE.Group => {
+// Procedural crescent energy-wave texture: razor-white leading edge → electric cyan → tapered sapphire tail
+const makeSwordQiTexture = (): THREE.CanvasTexture => {
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  // Soft outer sapphire-blue aura
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, 'rgba(255,255,255,0)');
+  grad.addColorStop(0.09, 'rgba(235,252,255,1)');
+  grad.addColorStop(0.22, 'rgba(85,222,255,0.95)');
+  grad.addColorStop(0.48, 'rgba(22,148,255,0.62)');
+  grad.addColorStop(0.80, 'rgba(10,72,220,0.18)');
+  grad.addColorStop(1.0, 'rgba(8,36,140,0)');
+
+  ctx.save();
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.62);
+  ctx.quadraticCurveTo(w * 0.5, -h * 0.14, w, h * 0.62);
+  ctx.quadraticCurveTo(w * 0.5, h * 0.36, 0, h * 0.62);
+  ctx.closePath();
+  ctx.fill();
+
+  // Razor-sharp white-cyan core edge
+  ctx.strokeStyle = 'rgba(240,253,255,0.98)';
+  ctx.lineWidth = 8;
+  ctx.shadowColor = '#38d2ff';
+  ctx.shadowBlur = 18;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.04, h * 0.59);
+  ctx.quadraticCurveTo(w * 0.5, -h * 0.08, w * 0.96, h * 0.59);
+  ctx.stroke();
+
+  // Wispy speed streaks peeling off the trailing edge
+  ctx.shadowBlur = 0;
+  for (let i = 0; i < 26; i++) {
+    const t = 0.08 + (i / 25) * 0.84;
+    const x = t * w;
+    const archY = h * 0.62 * (1 - Math.sin(t * Math.PI)) + Math.sin(t * Math.PI) * (h * 0.10);
+    const len = (24 + ((i * 37) % 72)) * Math.sin(t * Math.PI);
+    const sg = ctx.createLinearGradient(x, archY, x, archY + len);
+    sg.addColorStop(0, i % 3 === 0 ? 'rgba(200,248,255,0.72)' : 'rgba(30,175,255,0.52)');
+    sg.addColorStop(1, 'rgba(10,60,200,0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(x - 1.5, archY, 3, len);
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+};
+
+const swordQiTex = makeSwordQiTexture();
+const qiSparkGeo = new THREE.OctahedronGeometry(1.5, 0);
+const qiRingGeo = new THREE.RingGeometry(10, 15, 28);
+const qiSlashRibbonGeo = new THREE.PlaneGeometry(92, 16);
+
+const spawnQiBurst = (pos: THREE.Vector3, quat: THREE.Quaternion, scale = 1): void => {
+  const now = nowMs();
+  // Expanding electric-blue shockwave ring
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0x72e4ff,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const ring = new THREE.Mesh(qiRingGeo, ringMat);
+  ring.position.copy(pos);
+  ring.quaternion.copy(quat);
+  scene.add(ring);
+  qiParticles.push({
+    mesh: ring,
+    vel: new THREE.Vector3(),
+    bornAt: now,
+    lifeMs: 260,
+    baseScale: 0.65 * scale,
+    grow: 3.1 * scale,
+    spinZ: 0,
+    baseOpacity: 0.9,
+  });
+
+  // Radial blue energy shards
+  const count = 8;
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+    const mat = new THREE.MeshBasicMaterial({
+      color: i % 2 === 0 ? 0xe8fbff : 0x1ea7ff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const shard = new THREE.Mesh(qiSparkGeo, mat);
+    shard.position.copy(pos);
+    scene.add(shard);
+    const spd = (140 + Math.random() * 190) * scale;
+    const vel = new THREE.Vector3(Math.cos(angle) * spd, Math.sin(angle) * spd, (Math.random() - 0.5) * 90);
+    vel.applyQuaternion(quat);
+    qiParticles.push({
+      mesh: shard,
+      vel,
+      bornAt: now,
+      lifeMs: 240 + Math.random() * 140,
+      baseScale: (0.8 + Math.random() * 0.9) * scale,
+      grow: -0.75 * scale,
+      spinZ: (Math.random() - 0.5) * 14,
+      baseOpacity: 0.95,
+    });
+  }
+};
+
+const buildSwordQiMesh = (tiltRad: number): { group: THREE.Group; light: THREE.PointLight; mats: THREE.MeshBasicMaterial[]; baseOpacities: number[]; sparkPoints: THREE.Points; sparkMat: THREE.PointsMaterial } => {
   const g = new THREE.Group();
-  // Outer glowing electric-blue crescent arc
-  const outerGeo = new THREE.RingGeometry(24, 38, 28, 1, -Math.PI * 0.42, Math.PI * 0.84);
-  const outer = new THREE.Mesh(outerGeo, qiOuterMat.clone());
-  outer.rotation.x = Math.PI / 2;
-  outer.rotation.z = Math.PI / 2;
-  // Bright white-cyan razor leading edge
-  const coreGeo = new THREE.RingGeometry(31, 36.5, 28, 1, -Math.PI * 0.39, Math.PI * 0.78);
-  const core = new THREE.Mesh(coreGeo, qiCoreMat.clone());
-  core.rotation.x = Math.PI / 2;
-  core.rotation.z = Math.PI / 2;
-  core.position.y = 0.2;
-  // Wide energy streak wings
-  const streak = new THREE.Mesh(
-    new THREE.RingGeometry(18, 39, 28, 1, -Math.PI * 0.46, Math.PI * 0.92),
-    qiOuterMat.clone(),
-  );
-  streak.rotation.x = Math.PI / 2;
-  streak.rotation.z = Math.PI / 2;
-  streak.position.z = 5;
-  (streak.material as THREE.MeshBasicMaterial).opacity = 0.42;
-
   const arc = new THREE.Group();
-  arc.add(outer, core, streak);
+  const mats: THREE.MeshBasicMaterial[] = [];
+  const baseOpacities: number[] = [];
+
+  const addLayer = (w: number, h: number, y: number, z: number, rx: number, color: number, opacity: number): void => {
+    const mat = new THREE.MeshBasicMaterial({
+      map: swordQiTex,
+      color,
+      transparent: true,
+      opacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    mesh.position.set(0, y, z);
+    mesh.rotation.x = rx;
+    arc.add(mesh);
+    mats.push(mat);
+    baseOpacities.push(opacity);
+  };
+
+  // 1. Razor-bright white-cyan main horizontal crescent blade
+  addLayer(92, 46, 0, -4, -Math.PI / 2, 0xffffff, 0.98);
+  // 2. Slightly angled upper/lower wings so the crescent looks thick & volumetric from all angles
+  addLayer(96, 48, 0.8, 0, -Math.PI / 2 + 0.24, 0x7ce6ff, 0.68);
+  addLayer(96, 48, -0.8, 0, -Math.PI / 2 - 0.24, 0x1ea7ff, 0.68);
+  // 3. Trailing deep-sapphire energy wake
+  addLayer(108, 60, 0, 14, -Math.PI / 2, 0x1c78ff, 0.48);
+
+  // Trailing glowing energy spark motes riding the crescent arc
+  const sparkCount = 22;
+  const sparkPositions = new Float32Array(sparkCount * 3);
+  for (let i = 0; i < sparkCount; i++) {
+    const t = i / (sparkCount - 1);
+    const ang = (t - 0.5) * Math.PI * 0.88;
+    const r = 34 + (Math.random() - 0.5) * 14;
+    sparkPositions[i * 3] = Math.sin(ang) * r * 1.15;
+    sparkPositions[i * 3 + 1] = (Math.random() - 0.5) * 12;
+    sparkPositions[i * 3 + 2] = (1 - Math.cos(ang)) * r * 0.7 + Math.random() * 20;
+  }
+  const sparkGeo = new THREE.BufferGeometry();
+  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPositions, 3));
+  const sparkMat = new THREE.PointsMaterial({
+    color: 0xaef2ff,
+    size: 3.4,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
+  arc.add(sparkPoints);
+
   arc.rotation.z = tiltRad;
   g.add(arc);
-  return g;
+
+  // Dynamic blue light casting glow on nearby floors & walls as the wave flies
+  const light = new THREE.PointLight(0x2ebdff, 5.5, 220);
+  light.position.set(0, 2, -6);
+  g.add(light);
+  return { group: g, light, mats, baseOpacities, sparkPoints, sparkMat };
 };
 
 const spawnSwordQi = (slashIndex: 0 | 1): void => {
@@ -419,13 +578,18 @@ const spawnSwordQi = (slashIndex: 0 | 1): void => {
   const spawnPos = origin.clone().addScaledVector(forward, 34);
   // Slash 1 (left→right): slight upward-right tilt; Slash 2 (right→left): mirrored tilt
   const tiltRad = slashIndex === 0 ? -0.26 : 0.26;
-  const group = buildSwordQiMesh(tiltRad);
+  const { group, light, mats, baseOpacities, sparkPoints, sparkMat } = buildSwordQiMesh(tiltRad);
   group.position.copy(spawnPos);
   group.quaternion.copy(player.camera.quaternion);
   scene.add(group);
   const now = nowMs();
   swordQiWaves.push({
     group,
+    light,
+    mats,
+    baseOpacities,
+    sparkPoints,
+    sparkMat,
     pos: spawnPos,
     vel: forward.clone().multiplyScalar(SWORD_QI_SPEED),
     dir: forward,
@@ -434,6 +598,34 @@ const spawnSwordQi = (slashIndex: 0 | 1): void => {
     hitTargetIds: new Set(),
     hitPvpIds: new Set(),
   });
+
+  // Instant first-person blue slash flash ribbon + launch light pulse
+  qiFlashUntil = now + 165;
+  const ribbonMat = new THREE.MeshBasicMaterial({
+    map: swordQiTex,
+    color: 0xbaf2ff,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const ribbon = new THREE.Mesh(qiSlashRibbonGeo, ribbonMat);
+  ribbon.position.copy(origin).addScaledVector(forward, 40);
+  ribbon.quaternion.copy(player.camera.quaternion);
+  ribbon.rotateZ(tiltRad);
+  scene.add(ribbon);
+  qiParticles.push({
+    mesh: ribbon,
+    vel: forward.clone().multiplyScalar(90),
+    bornAt: now,
+    lifeMs: 185,
+    baseScale: 0.9,
+    grow: 0.85,
+    spinZ: slashIndex === 0 ? -0.18 : 0.18,
+    baseOpacity: 0.92,
+  });
+
   audio.shot('katana');
   stats.shots++;
 };
@@ -441,7 +633,8 @@ const spawnSwordQi = (slashIndex: 0 | 1): void => {
 const disposeSwordQi = (w: SwordQiWave): void => {
   scene.remove(w.group);
   w.group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
+      // Shared canvas texture stays alive; only dispose per-wave geometries/materials
       obj.geometry.dispose();
       (obj.material as THREE.Material).dispose();
     }
@@ -948,6 +1141,26 @@ const updateEffects = (now: number, dt: number): void => {
     }
   }
 
+  // Pulse camera-mounted blue light on 拔刀斬 launch
+  qiLight.intensity = now < qiFlashUntil ? ((qiFlashUntil - now) / 165) * 6.5 : 0;
+
+  // Update expanding Sword Qi shockwave rings, slash ribbon & sparks
+  for (let i = qiParticles.length - 1; i >= 0; i--) {
+    const p = qiParticles[i];
+    const age = (now - p.bornAt) / p.lifeMs;
+    if (age >= 1) {
+      scene.remove(p.mesh);
+      (p.mesh.material as THREE.Material).dispose();
+      qiParticles.splice(i, 1);
+      continue;
+    }
+    p.mesh.position.addScaledVector(p.vel, dt);
+    p.mesh.scale.setScalar(Math.max(0.05, p.baseScale + age * p.grow));
+    if (p.spinZ !== 0) p.mesh.rotateZ(p.spinZ * dt);
+    const mat = p.mesh.material as THREE.MeshBasicMaterial;
+    mat.opacity = p.baseOpacity * (1 - age * age);
+  }
+
   // Update flying Blue Sword Qi projectiles (500 u/s, 50 fixed damage regardless of hit part/armor)
   if (swordQiWaves.length > 0) {
     const targetMeshes = spawner.getHitboxMeshes();
@@ -967,15 +1180,15 @@ const updateEffects = (now: number, dt: number): void => {
       w.group.position.copy(w.pos);
 
       const ageFrac = Math.min(1, (now - w.bornAt) / SWORD_QI_LIFETIME_MS);
-      const scale = 1.0 + ageFrac * 0.55;
+      const scale = 1.0 + ageFrac * 0.65;
       w.group.scale.set(scale, scale, 1);
-      const alpha = ageFrac < 0.7 ? 1 : 1 - (ageFrac - 0.7) / 0.3;
-      w.group.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          const mat = obj.material as THREE.MeshBasicMaterial;
-          mat.opacity = (mat.color.r > 0.7 ? 0.95 : 0.65) * alpha;
-        }
-      });
+      const alpha = ageFrac < 0.68 ? 1 : 1 - (ageFrac - 0.68) / 0.32;
+      for (let m = 0; m < w.mats.length; m++) {
+        w.mats[m].opacity = w.baseOpacities[m] * alpha;
+      }
+      w.sparkMat.opacity = 0.9 * alpha;
+      w.sparkPoints.position.z = Math.sin(now * 0.025 + i) * 2.2;
+      w.light.intensity = 5.5 * alpha;
 
       // Stop if wave strikes solid cover
       ray.set(prevPos, w.dir);
@@ -984,6 +1197,7 @@ const updateEffects = (now: number, dt: number): void => {
       const coverHits = ray.intersectObjects(coverMeshes, false);
       if (coverHits.length > 0) {
         spawnImpact(coverHits[0].point, 'cover');
+        spawnQiBurst(coverHits[0].point, w.group.quaternion, 1.0);
         disposeSwordQi(w);
         swordQiWaves.splice(i, 1);
         continue;
@@ -1006,6 +1220,7 @@ const updateEffects = (now: number, dt: number): void => {
           stats.hits++;
           const impactPos = mesh.getWorldPosition(new THREE.Vector3());
           spawnImpact(impactPos, 'hit');
+          spawnQiBurst(impactPos, w.group.quaternion, 1.15);
           const damage = target.applyDamage(SWORD_QI_DAMAGE, simulationTime);
           if (damage.killed) {
             stats.kills++;
@@ -1044,6 +1259,7 @@ const updateEffects = (now: number, dt: number): void => {
           const killed = avatar.hp - SWORD_QI_DAMAGE <= 0;
           const impactPos = mesh.getWorldPosition(new THREE.Vector3());
           spawnImpact(impactPos, 'hit');
+          spawnQiBurst(impactPos, w.group.quaternion, 1.15);
           pvp.sendHit(pvpId, SWORD_QI_DAMAGE, part, killed);
           audio.hit(killed, false);
           ui.showShot({ damage: SWORD_QI_DAMAGE, killed, part });

@@ -29,7 +29,8 @@ export class FixedClock {
     this.previous = time;
     let tick = this.previous - this.accumulator;
     let count = 0;
-    while (this.accumulator + 0.0001 >= this.tickDuration && count < 12) {
+    const maxCatchup = Math.max(12, Math.ceil(64 / this.tickDuration));
+    while (this.accumulator + 0.0001 >= this.tickDuration && count < maxCatchup) {
       const end = tick + this.tickDuration;
       callback(tick, end);
       tick = end;
