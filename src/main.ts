@@ -269,7 +269,7 @@ const ui = new TrainingUI({
     if (pvp.connected) {
       if (!pvp.localAlive) return;
       pvp.notifyLocalDeath(true);
-      ui.toast('你已自殺，等待本回合結束…');
+      ui.toast('你已重生，等待本回合結束…');
     } else {
       const bay = BAYS.find((b) => b.id === currentBay) ?? BAYS[0];
       player.teleport(bay.x, bay.y, bay.z, bay.yaw);
