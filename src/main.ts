@@ -1500,7 +1500,7 @@ const render = (alpha: number): void => {
   const footfallDip = Math.abs(Math.sin(bobPhase)) * -0.45 * camMoveFrac;
   player.camera.position.x += slashNudgeX;
   player.camera.position.y += footfallDip + slashNudgeY;
-  player.camera.rotation.z += camRoll;
+  player.camera.rotation.z = camRoll;
 
   // Instant scope snap matching CS2 (no framerate-dependent lerp) + subtle unscoped FOV micro-bump
   fovBump += (0 - fovBump) * Math.min(1, frameDt * 12);

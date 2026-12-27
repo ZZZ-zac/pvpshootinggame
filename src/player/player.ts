@@ -143,6 +143,7 @@ export class Player implements MotionState {
     // CS2 view_recoil_tracking = 0.45: camera visually kicks 45% of aimPunch while bullets follow 100%
     this.camera.rotation.y = this.yaw + this.aimPunchYaw * CS2.viewRecoilTracking;
     this.camera.rotation.x = clamp(this.pitch + this.aimPunchPitch * CS2.viewRecoilTracking, -PITCH_LIMIT, PITCH_LIMIT);
+    this.camera.rotation.z = 0;
     this.camera.updateMatrixWorld(true);
   }
 

@@ -4,6 +4,7 @@ import { globalMovement, spotCount, targetPose } from './behaviors';
 import { createTargetModel, type TargetAnimRig, type TargetHitbox } from './model';
 
 const REACTION_TRACKED_MODES = new Set<TargetMode>(['reaction', 'flick', 'peek', 'gap']);
+const HIT_FLASH_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.75, roughness: 0.6 });
 
 export class Target {
   readonly group: THREE.Group;
@@ -34,7 +35,7 @@ export class Target {
   private landDip = 0;
   private hitFlinch = 0;
   private hitFlashUntil = 0;
-  private flashSavedMats: { mat: THREE.MeshStandardMaterial; emissive: number; intensity: number }[] = [];
+  private flashSavedMeshes: { mesh: THREE.Mesh; mat: THREE.Material }[] = [];
 
   constructor(scene: THREE.Scene, id: number, mode: TargetMode, index: number) {
     const model = createTargetModel(mode);
@@ -159,13 +160,9 @@ export class Target {
         this.anim.torso.rotation.y += (stride * moveFactor * 0.12 * (1 - airBlend) - this.anim.torso.rotation.y) * legLerp;
         this.hitFlinch = Math.max(0, this.hitFlinch - dt * 9.5);
 
-        // Restore emissive flash after brief damage pop
-        if (this.flashSavedMats.length > 0 && time >= this.hitFlashUntil) {
-          for (const saved of this.flashSavedMats) {
-            saved.mat.emissive.setHex(saved.emissive);
-            saved.mat.emissiveIntensity = saved.intensity;
-          }
-          this.flashSavedMats.length = 0;
+        // Restore original shared materials after brief damage pop
+        if (this.flashSavedMeshes.length > 0 && time >= this.hitFlashUntil) {
+          this.restoreFlash();
         }
 
         this.lastX = pose.x;
@@ -205,28 +202,16 @@ export class Target {
       this.visibleSince = undefined;
       this.simulationExposed = false;
       for (const hitbox of this.hitboxes) hitbox.mesh.userData.disabled = true;
-      if (this.flashSavedMats.length > 0) {
-        for (const saved of this.flashSavedMats) {
-          saved.mat.emissive.setHex(saved.emissive);
-          saved.mat.emissiveIntensity = saved.intensity;
-        }
-        this.flashSavedMats.length = 0;
-      }
+      this.restoreFlash();
     } else {
-      // Tactile non-lethal hit flinch & brief white emissive pop
+      // Tactile non-lethal hit flinch & per-target white material swap (never mutates shared materials)
       this.hitFlinch = 1;
       this.hitFlashUntil = time + 85;
-      if (this.flashSavedMats.length === 0) {
-        const seen = new Set<THREE.MeshStandardMaterial>();
+      if (this.flashSavedMeshes.length === 0) {
         this.group.traverse((obj) => {
           if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial && obj.material.visible && obj.material.opacity > 0.5) {
-            const mat = obj.material;
-            if (!seen.has(mat)) {
-              seen.add(mat);
-              this.flashSavedMats.push({ mat, emissive: mat.emissive.getHex(), intensity: mat.emissiveIntensity });
-              mat.emissive.setHex(0xffffff);
-              mat.emissiveIntensity = 0.65;
-            }
+            this.flashSavedMeshes.push({ mesh: obj, mat: obj.material });
+            obj.material = HIT_FLASH_MAT;
           }
         });
       }
@@ -234,7 +219,16 @@ export class Target {
     return { damage, killed, hp: this.health, reactionMs };
   }
 
+  private restoreFlash(): void {
+    if (this.flashSavedMeshes.length === 0) return;
+    for (const saved of this.flashSavedMeshes) {
+      saved.mesh.material = saved.mat;
+    }
+    this.flashSavedMeshes.length = 0;
+  }
+
   private respawn(): void {
+    this.restoreFlash();
     this.dead = false;
     this.health = 100;
     this.group.rotation.z = 0;
