@@ -650,6 +650,30 @@ export class PvPNetwork {
     return this.avatars.get(id);
   }
 
+  getTeamCounts(): { blueAlive: number; blueTotal: number; goldAlive: number; goldTotal: number } {
+    let blueAlive = 0;
+    let blueTotal = 0;
+    let goldAlive = 0;
+    let goldTotal = 0;
+    if (this.localTeam === 'blue') {
+      blueTotal++;
+      if (this.localAlive) blueAlive++;
+    } else {
+      goldTotal++;
+      if (this.localAlive) goldAlive++;
+    }
+    for (const avatar of this.avatars.values()) {
+      if (avatar.team === 'blue') {
+        blueTotal++;
+        if (avatar.alive) blueAlive++;
+      } else {
+        goldTotal++;
+        if (avatar.alive) goldAlive++;
+      }
+    }
+    return { blueAlive, blueTotal, goldAlive, goldTotal };
+  }
+
   private createAvatar(id: string, name: string, team: PvPTeam): RemoteAvatar {
     const group = new THREE.Group();
     const torso = new THREE.Group();

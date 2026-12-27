@@ -2439,19 +2439,37 @@ const render = (alpha: number): void => {
   audio.updateWind(windLevel);
   if (currentBay === 'pvp') {
     const py = player.position.y;
-    const label =
-      py >= 540 ? 'F4 · APEX' :
-      py >= 396 ? 'F3 · SKYWALK' :
-      py >= 252 ? 'F2 · TOWER' :
-      py >= 120 ? 'F1 · SKYBRIDGE' :
-      (py >= 56 && player.position.x >= 9200) ? 'SITE B' :
-      'F0 · COURTYARD';
-    ui.setElevation(label);
+    const [tier, label]: [string, string] =
+      py >= 540 ? ['F4', 'F4 · APEX'] :
+      py >= 396 ? ['F3', 'F3 · SKYWALK'] :
+      py >= 252 ? ['F2', 'F2 · TOWER'] :
+      py >= 120 ? ['F1', 'F1 · SKYBRIDGE'] :
+      (py >= 56 && player.position.x >= 9200) ? ['B', 'SITE B'] :
+      ['F0', 'F0 · COURTYARD'];
+    ui.setElevation(tier, label);
   } else {
     ui.setElevation(null);
   }
 
+  if (pvp.connected) {
+    const tc = pvp.getTeamCounts();
+    ui.setPvpAlive(tc.blueAlive, tc.blueTotal, tc.goldAlive, tc.goldTotal);
+    ui.setSpectating(!pvp.localAlive);
+  } else {
+    ui.setSpectating(false);
+  }
+
+  const phaseProgress =
+    weapon.phase === 'RELOAD' ? weapon.reloadProgress :
+    weapon.phase === 'DEPLOY' ? weapon.progress :
+    weapon.phase === 'BOLT' ? weapon.progress : 0;
+
   ui.update({
+    weaponId: weapon.def.id,
+    magSize: weapon.def.magazine,
+    isMelee: Boolean(weapon.def.melee),
+    scoped,
+    phaseProgress,
     ammo: weapon.ammo, reserve: weapon.reserve, phase: weapon.phase, speed: player.horizontalSpeed,
     accurate: isAccurate,
     crouching: player.crouching,
@@ -2462,6 +2480,7 @@ const render = (alpha: number): void => {
     ...stats,
     reactionLast: reactionTimes.at(-1) ?? null,
     reactionBest: Number.isFinite(bestReaction) ? bestReaction : null,
+    reactionHistory: reactionTimes.slice(-10),
     sessionMs: active ? nowMs() - sessionStart : 0,
     boltProgress: weapon.progress,
     groups: settings.groups,
