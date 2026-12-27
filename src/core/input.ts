@@ -14,6 +14,7 @@ export type InputEvent =
   | { type: 'mute'; time: number }
   | { type: 'weapon'; time: number }
   | { type: 'knife'; time: number }
+  | { type: 'inspect'; time: number }
   | { type: 'bay'; time: number }
   | { type: 'mode'; time: number; index: number };
 
@@ -116,6 +117,7 @@ export class InputManager {
     else if (kb.weapon && event.code === kb.weapon) this.queue.push({ type: 'weapon', time: event.timeStamp });
     else if (kb.knife && event.code === kb.knife) this.queue.push({ type: 'knife', time: event.timeStamp });
     else if (kb.charge && event.code === kb.charge) this.queue.push({ type: 'chargeDown', time: event.timeStamp });
+    else if (kb.inspect && event.code === kb.inspect) this.queue.push({ type: 'inspect', time: event.timeStamp });
     else if (kb.bay && event.code === kb.bay) this.queue.push({ type: 'bay', time: event.timeStamp });
     else if (/^Digit[1-9]$/.test(event.code)) this.queue.push({ type: 'mode', time: event.timeStamp, index: Number(event.code.slice(-1)) - 1 });
     else if (event.code === 'Digit0') this.queue.push({ type: 'mode', time: event.timeStamp, index: 9 });

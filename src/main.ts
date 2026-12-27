@@ -345,6 +345,14 @@ let katanaMeleeDir: 0 | 1 | 2 = 0;
 let katanaMeleeNextIndex: 0 | 1 | 2 = 0;
 let katanaInspectStart = 0;
 const KATANA_INSPECT_MS = 1600;
+let gunInspectStart = 0;
+const GUN_INSPECT_DURATIONS: Partial<Record<WeaponId, number>> = {
+  awp: 3400,
+  ak47: 2800,
+  m4a1: 2700,
+  m4a4: 2600,
+  deagle: 2600,
+};
 let vmSwayYaw = 0;
 let vmSwayPitch = 0;
 let vmStrafeTilt = 0;
@@ -656,6 +664,7 @@ const switchWeapon = (id: WeaponId): void => {
   katanaMeleeStart = 0;
   katanaMeleeNextIndex = 0;
   katanaInspectStart = 0;
+  gunInspectStart = 0;
   player.resetRecoil();
   player.maxSpeed = weapon.currentMaxSpeed;
   gunModel = buildGunModel(id);
@@ -845,6 +854,7 @@ const fire = (): void => {
     return;
   }
   const scopedShot = weapon.visualScoped;
+  gunInspectStart = 0;
   player.syncCamera(1);
   spawner.setTime(simulationTime, settings);
   const origin = player.camera.getWorldPosition(new THREE.Vector3());
@@ -958,11 +968,15 @@ const handleEvent = (event: InputEvent): void => {
           audio.katanaDraw();
         }
       } else if (weapon.toggleScope()) {
+        gunInspectStart = 0;
         audio.scope();
       }
       break;
     case 'reload':
-      if (!weapon.def.melee && weapon.reload()) audio.reload(weapon.def.id);
+      if (!weapon.def.melee && weapon.reload()) {
+        gunInspectStart = 0;
+        audio.reload(weapon.def.id);
+      }
       break;
     case 'fireDown':
       fireHeld = true;
@@ -990,6 +1004,17 @@ const handleEvent = (event: InputEvent): void => {
       break;
     case 'knife':
       toggleKnife();
+      break;
+    case 'inspect':
+      if (weapon.def.melee) {
+        if (weapon.phase === 'READY' && katanaComboStart === 0 && katanaChargeStart === 0) {
+          katanaInspectStart = nowMs();
+          audio.katanaDraw();
+        }
+      } else if (weapon.phase === 'READY' && !weapon.visualScoped) {
+        gunInspectStart = nowMs();
+        audio.weaponSwitch();
+      }
       break;
     case 'chargeDown':
       if (weapon.def.melee && weapon.phase === 'READY' && katanaComboStart === 0 && !katanaCharged && katanaChargeStart === 0) {
@@ -1830,14 +1855,281 @@ const render = (alpha: number): void => {
       gunModel.bladePivot.rotation.z = bladeRollZ;
     }
   } else {
+    let inspX = 0;
+    let inspY = 0;
+    let inspZ = 0;
+    let inspRotX = 0;
+    let inspRotY = 0;
+    let inspRotZ = 0;
+    if (gunInspectStart > 0 && weapon.phase === 'READY' && !scoped) {
+      const dur = GUN_INSPECT_DURATIONS[weapon.def.id] ?? 2600;
+      const ip = (now - gunInspectStart) / dur;
+      if (ip >= 1) {
+        gunInspectStart = 0;
+      } else {
+        const clamp = (t: number): number => Math.max(0, Math.min(1, t));
+        const s = (t: number): number => {
+          const c = clamp(t);
+          return c * c * (3 - 2 * c);
+        };
+        const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+        const magRestX = gunModel.magRestPos?.x ?? 0;
+        const magRestY = gunModel.magRestPos?.y ?? -4.8;
+        const magRestZ = gunModel.magRestPos?.z ?? -2.4;
+
+        if (weapon.def.id === 'awp') {
+          // AWP (3.4s): Heavy scope presentation → bolt press-check (chamber peek) → roll rifle on its side
+          if (ip < 0.22) {
+            const t = s(ip / 0.22);
+            inspX = lerp(0, -6.8, t);
+            inspY = lerp(0, 2.2, t);
+            inspZ = lerp(0, -2.5, t);
+            inspRotX = lerp(0, 0.08, t);
+            inspRotY = lerp(0, 0.48, t);
+            inspRotZ = lerp(0, 0.20, t);
+          } else if (ip < 0.62) {
+            // Level out & slowly cycle the bolt open to inspect the .338 chamber
+            const bp = (ip - 0.22) / 0.40;
+            const settle = s(Math.min(1, bp / 0.18));
+            inspX = lerp(-6.8, -5.0, settle);
+            inspY = lerp(2.2, 2.8, settle);
+            inspZ = lerp(-2.5, 2.0, settle);
+            inspRotX = lerp(0.08, -0.04, settle);
+            inspRotY = lerp(0.48, 0.18, settle);
+            inspRotZ = lerp(0.20, 0.26 + Math.sin(bp * Math.PI) * 0.14, settle);
+            reloadBoltP = bp;
+            handVisible = bp > 0.08 && bp < 0.92;
+            const pull = Math.sin(bp * Math.PI);
+            handX = 4.2 + pull * 1.1;
+            handY = 2.4 + pull * 1.2;
+            handZ = 3.5 + pull * 4.8;
+            handRotX = 0.08;
+            handRotZ = -0.1;
+          } else if (ip < 0.86) {
+            // Dramatic side-roll to show the olive chassis, bipod & ejection port
+            const t = s((ip - 0.62) / 0.24);
+            const hold = ip < 0.78 ? t : 1;
+            inspX = lerp(-5.0, -9.2, hold);
+            inspY = lerp(2.8, 4.8, hold);
+            inspZ = lerp(2.0, 3.8, hold);
+            inspRotX = lerp(-0.04, 0.16, hold);
+            inspRotY = lerp(0.18, -0.34, hold);
+            inspRotZ = lerp(0.26, -1.18, hold);
+          } else {
+            const t = s((ip - 0.86) / 0.14);
+            inspX = lerp(-9.2, 0, t);
+            inspY = lerp(4.8, 0, t);
+            inspZ = lerp(3.8, 0, t);
+            inspRotX = lerp(0.16, 0, t);
+            inspRotY = lerp(-0.34, 0, t);
+            inspRotZ = lerp(-1.18, 0, t);
+          }
+        } else if (weapon.def.id === 'deagle') {
+          // Deagle (2.6s): Full 360° trigger-finger vertical spin → chrome glint → slide press-check
+          if (ip < 0.34) {
+            const t = ip / 0.34;
+            const spinT = s(t);
+            const lift = Math.sin(t * Math.PI);
+            inspX = lerp(0, -6.2, s(Math.min(1, t * 1.5)));
+            inspY = lerp(0, 5.2, s(Math.min(1, t * 1.5))) + lift * 2.2;
+            inspZ = lerp(0, 7.8, s(Math.min(1, t * 1.5)));
+            inspRotX = -spinT * Math.PI * 2;
+            inspRotY = lerp(0, 0.42, s(t));
+            inspRotZ = lift * 0.28;
+          } else if (ip < 0.56) {
+            // Catch sideways so the brushed-chrome slide fills the frame
+            const t = s((ip - 0.34) / 0.22);
+            inspX = lerp(-6.2, -5.0, t);
+            inspY = lerp(5.2, 4.0, t);
+            inspZ = lerp(7.8, 8.8, t);
+            inspRotX = lerp(0, 0.12, t);
+            inspRotY = lerp(0.42, 1.12, t);
+            inspRotZ = lerp(0, 0.18, t);
+          } else if (ip < 0.80) {
+            // Quick slide press-check with left hand pinching rear serrations
+            const sp = (ip - 0.56) / 0.24;
+            const check = Math.sin(sp * Math.PI);
+            inspX = -5.0;
+            inspY = 4.0 - check * 0.6;
+            inspZ = 8.8 + check * 0.8;
+            inspRotX = 0.12 + check * 0.08;
+            inspRotY = lerp(1.12, 0.72, s(sp));
+            inspRotZ = 0.18 - check * 0.10;
+            reloadSlideOffset = check * 3.0;
+            handVisible = sp > 0.08 && sp < 0.92;
+            handX = -2.2;
+            handY = 3.6;
+            handZ = -3.4 + check * 3.0;
+            handRotX = 0.1;
+            handRotZ = -0.15;
+          } else {
+            const t = s((ip - 0.80) / 0.20);
+            inspX = lerp(-5.0, 0, t);
+            inspY = lerp(4.0, 0, t);
+            inspZ = lerp(8.8, 0, t);
+            inspRotX = lerp(0.12, 0, t);
+            inspRotY = lerp(0.72, 0, t);
+            inspRotZ = lerp(0.18, 0, t);
+          }
+        } else if (weapon.def.id === 'ak47') {
+          // AK-47 (2.8s): High wood-tilt → quick banana-mag check → reverse whip → side charging-handle peek
+          if (ip < 0.18) {
+            const t = s(ip / 0.18);
+            inspX = lerp(0, -4.5, t);
+            inspY = lerp(0, 4.2, t);
+            inspZ = lerp(0, 5.8, t);
+            inspRotX = lerp(0, 0.42, t);
+            inspRotY = lerp(0, 0.24, t);
+            inspRotZ = lerp(0, 0.56, t);
+          } else if (ip < 0.44) {
+            // Pull curved magazine down slightly & rock it back in with a firm tap
+            const mp = (ip - 0.18) / 0.26;
+            const dip = Math.sin(mp * Math.PI);
+            inspX = -4.5;
+            inspY = 4.2 + (mp > 0.78 ? Math.sin(((mp - 0.78) / 0.22) * Math.PI) * 1.4 : 0);
+            inspZ = 5.8;
+            inspRotX = 0.42 + dip * 0.08;
+            inspRotY = 0.24;
+            inspRotZ = 0.56;
+            magDrop = dip * 4.4;
+            magTiltX = dip * 0.24;
+            handVisible = mp > 0.06 && mp < 0.94;
+            handX = magRestX - 1.0;
+            handY = magRestY - magDrop - 2.6;
+            handZ = magRestZ + 1.6;
+            handRotX = 0.2;
+            handRotZ = -0.08;
+          } else if (ip < 0.66) {
+            // Iconic AK reverse whip across to expose right-side charging handle & selector
+            const t = s((ip - 0.44) / 0.22);
+            inspX = lerp(-4.5, -10.2, t);
+            inspY = lerp(4.2, 2.2, t);
+            inspZ = lerp(5.8, 3.4, t);
+            inspRotX = lerp(0.42, -0.06, t);
+            inspRotY = lerp(0.24, -1.04, t);
+            inspRotZ = lerp(0.56, -0.68, t);
+          } else if (ip < 0.84) {
+            // Quick dust-cover chamber peek on the right-side charging handle
+            const cp = (ip - 0.66) / 0.18;
+            const rack = Math.sin(cp * Math.PI);
+            inspX = -10.2;
+            inspY = 2.2;
+            inspZ = 3.4 + rack * 0.8;
+            inspRotX = -0.06 + rack * 0.06;
+            inspRotY = -1.04;
+            inspRotZ = -0.68 - rack * 0.08;
+            reloadChargeOffset = rack * 2.8;
+          } else {
+            const t = s((ip - 0.84) / 0.16);
+            inspX = lerp(-10.2, 0, t);
+            inspY = lerp(2.2, 0, t);
+            inspZ = lerp(3.4, 0, t);
+            inspRotX = lerp(-0.06, 0, t);
+            inspRotY = lerp(-1.04, 0, t);
+            inspRotZ = lerp(-0.68, 0, t);
+          }
+        } else if (weapon.def.id === 'm4a1') {
+          // M4A1-S (2.7s): Extended suppressor sweep → smooth barrel-axis roll → sleek low showcase
+          if (ip < 0.30) {
+            const t = s(ip / 0.30);
+            inspX = lerp(0, -4.2, t);
+            inspY = lerp(0, -1.6, t);
+            inspZ = lerp(0, -5.8, t);
+            inspRotX = lerp(0, -0.08, t);
+            inspRotY = lerp(0, 0.94, t);
+            inspRotZ = lerp(0, 0.82, t);
+          } else if (ip < 0.62) {
+            // Continuous smooth roll along the barrel axis highlighting the suppressor & carry handle
+            const t = s((ip - 0.30) / 0.32);
+            inspX = lerp(-4.2, -7.4, t);
+            inspY = lerp(-1.6, 2.2, t);
+            inspZ = lerp(-5.8, 2.2, t);
+            inspRotX = lerp(-0.08, -0.22, t);
+            inspRotY = lerp(0.94, -0.58, t);
+            inspRotZ = lerp(0.82, -0.82, t);
+          } else if (ip < 0.84) {
+            // Steady low-diagonal hold with left hand lightly supporting beneath suppressor collar
+            const hp = (ip - 0.62) / 0.22;
+            const pulse = Math.sin(hp * Math.PI);
+            inspX = -7.4;
+            inspY = 2.2 + pulse * 0.6;
+            inspZ = 2.2;
+            inspRotX = -0.22;
+            inspRotY = -0.58;
+            inspRotZ = lerp(-0.82, -0.44, s(hp));
+            handVisible = hp > 0.12 && hp < 0.88;
+            handX = -1.6;
+            handY = -2.2 + pulse * 0.8;
+            handZ = -18.5;
+            handRotX = 0.12;
+            handRotZ = 0.2;
+          } else {
+            const t = s((ip - 0.84) / 0.16);
+            inspX = lerp(-7.4, 0, t);
+            inspY = lerp(2.2, 0, t);
+            inspZ = lerp(2.2, 0, t);
+            inspRotX = lerp(-0.22, 0, t);
+            inspRotY = lerp(-0.58, 0, t);
+            inspRotZ = lerp(-0.44, 0, t);
+          }
+        } else {
+          // M4A4 (2.6s): Tactical cant → rear T-charging handle press check → steep barrel-up flip
+          if (ip < 0.18) {
+            const t = s(ip / 0.18);
+            inspX = lerp(0, -3.5, t);
+            inspY = lerp(0, 3.8, t);
+            inspZ = lerp(0, 5.0, t);
+            inspRotX = lerp(0, 0.18, t);
+            inspRotY = lerp(0, 0.14, t);
+            inspRotZ = lerp(0, 0.38, t);
+          } else if (ip < 0.48) {
+            // Pull rear T-charging handle halfway back to press-check chamber
+            const cp = (ip - 0.18) / 0.30;
+            const pull = Math.sin(cp * Math.PI);
+            inspX = -3.5;
+            inspY = 3.8 - pull * 0.4;
+            inspZ = 5.0 + pull * 1.6;
+            inspRotX = 0.18;
+            inspRotY = 0.14;
+            inspRotZ = 0.38 - pull * 0.14;
+            reloadChargeOffset = pull * 3.8;
+            handVisible = cp > 0.08 && cp < 0.92;
+            handX = -2.4;
+            handY = 4.2;
+            handZ = (gunModel.chargingRestZ ?? 8.8) + pull * 3.8;
+            handRotX = -0.06;
+            handRotZ = 0;
+          } else if (ip < 0.78) {
+            // Steep vertical barrel-up flip showcasing quad-rail & flash hider
+            const t = s((ip - 0.48) / 0.30);
+            const settle = ip < 0.66 ? t : 1;
+            inspX = lerp(-3.5, -8.2, settle);
+            inspY = lerp(3.8, 1.4, settle);
+            inspZ = lerp(5.0, 2.8, settle);
+            inspRotX = lerp(0.18, 0.88, settle);
+            inspRotY = lerp(0.14, -0.44, settle);
+            inspRotZ = lerp(0.38, -0.92, settle);
+          } else {
+            const t = s((ip - 0.78) / 0.22);
+            inspX = lerp(-8.2, 0, t);
+            inspY = lerp(1.4, 0, t);
+            inspZ = lerp(2.8, 0, t);
+            inspRotX = lerp(0.88, 0, t);
+            inspRotY = lerp(-0.44, 0, t);
+            inspRotZ = lerp(-0.92, 0, t);
+          }
+        }
+      }
+    }
+
     gunModel.group.position.set(
-      20 + bobX + reloadPosX,
-      -19 - deployDrop - bobY + reloadPosY,
-      -32 + kickBackZ + reloadPosZ,
+      20 + bobX + reloadPosX + inspX + vmSwayYaw * 10,
+      -19 - deployDrop - bobY + reloadPosY + inspY + vmSwayPitch * 8 + vmLandOffset * 0.5,
+      -32 + kickBackZ + reloadPosZ + inspZ,
     );
-    gunModel.group.rotation.x = kickRiseX - deployDrop * 0.032 + player.punchPitch * 0.38 + reloadRotX;
-    gunModel.group.rotation.y = -0.04 + player.punchYaw * 0.32 + reloadRotY;
-    gunModel.group.rotation.z = boltGunRoll + reloadRotZ;
+    gunModel.group.rotation.x = kickRiseX - deployDrop * 0.032 + player.punchPitch * 0.38 + reloadRotX + inspRotX;
+    gunModel.group.rotation.y = -0.04 + player.punchYaw * 0.32 + reloadRotY + inspRotY;
+    gunModel.group.rotation.z = boltGunRoll + reloadRotZ + inspRotZ + vmStrafeTilt * 0.5;
   }
 
   if (gunModel.leftHand) {
@@ -1964,6 +2256,8 @@ renderer.setAnimationLoop(() => {
       katanaChargeStart = 0;
       katanaCharged = false;
       katanaChargeReadyPlayed = false;
+      katanaInspectStart = 0;
+      gunInspectStart = 0;
     }
     ui.setLocked(locked);
   }

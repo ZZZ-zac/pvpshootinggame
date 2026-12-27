@@ -192,10 +192,20 @@ export const buildPvpArena = (
     });
   };
 
-  // ---- Ground floor slab & outer perimeter ----
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), floorMat);
+  // Expanded floor slab & outer perimeter: 3600 x 3600 u (X: 6400..10000, Z: -2600..1000)
+  // Inspired by CS2 competitive map design: East Long Alley + Site B deck, North/South rear rotates, West lurk alley
+  const extMinX = 6400;
+  const extMaxX = 10000;
+  const extMinZ = -2600;
+  const extMaxZ = 1000;
+  const extCx = (extMinX + extMaxX) / 2; // 8200
+  const extCz = (extMinZ + extMaxZ) / 2; // -800
+  const extW = extMaxX - extMinX; // 3600
+  const extD = extMaxZ - extMinZ; // 3600
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(extW, extD), floorMat);
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set(cx, 0, cz);
+  ground.position.set(extCx, 0, extCz);
   ground.receiveShadow = true;
   ground.matrixAutoUpdate = false;
   ground.updateMatrix();
@@ -203,10 +213,74 @@ export const buildPvpArena = (
   coverMeshes.push(ground);
 
   const perimH = 460;
-  addBox([width + 24, perimH, 24], [cx, perimH / 2, maxZ], wallDarkMat, true, false);
-  addBox([width + 24, perimH, 24], [cx, perimH / 2, minZ], wallDarkMat, true, false);
-  addBox([24, perimH, depth + 24], [minX, perimH / 2, cz], wallDarkMat, true, false);
-  addBox([24, perimH, depth + 24], [maxX, perimH / 2, cz], wallDarkMat, true, false);
+  // Outer perimeter enclosing the expanded 3600 x 3600 arena
+  addBox([extW + 24, perimH, 24], [extCx, perimH / 2, extMaxZ], wallDarkMat, true, false);
+  addBox([extW + 24, perimH, 24], [extCx, perimH / 2, extMinZ], wallDarkMat, true, false);
+  addBox([24, perimH, extD + 24], [extMinX, perimH / 2, extCz], wallDarkMat, true, false);
+  addBox([24, perimH, extD + 24], [extMaxX, perimH / 2, extCz], wallDarkMat, true, false);
+
+  // Inner courtyard divider walls punched with wide open archways for seamless flanking & rotates
+  addWindowWallX(minX, maxX, maxZ, 0, 180, 24, [
+    { cx: 6950, w: 220, sill: 0, top: 120 },
+    { cx: 7800, w: 280, sill: 0, top: 124 },
+    { cx: 8650, w: 220, sill: 0, top: 120 },
+  ], wallDarkMat);
+  addWindowWallX(minX, maxX, minZ, 0, 180, 24, [
+    { cx: 6950, w: 220, sill: 0, top: 120 },
+    { cx: 7800, w: 280, sill: 0, top: 124 },
+    { cx: 8650, w: 220, sill: 0, top: 120 },
+  ], wallDarkMat);
+  addWindowWallZ(minZ, maxZ, minX, 0, 180, 24, [
+    { cz: -1400, w: 220, sill: 0, top: 120 },
+    { cz: -800, w: 260, sill: 0, top: 124 },
+    { cz: -200, w: 220, sill: 0, top: 120 },
+  ], wallDarkMat);
+  addWindowWallZ(minZ, maxZ, maxX, 0, 180, 24, [
+    { cz: -1600, w: 240, sill: 0, top: 120 },
+    { cz: -800, w: 300, sill: 0, top: 124 },
+    { cz: 0, w: 240, sill: 0, top: 120 },
+  ], wallDarkMat);
+
+  // ---- East Long Alley & Raised Site B Deck (X: 9000..10000, Z: -2600..1000) ----
+  const siteBTop = 72;
+  addBox([640, siteBTop, 720], [9520, siteBTop / 2, -800], towerFloorMat, true, false);
+  // Smooth ramps onto Site B from North & South Long
+  addRampZ(9520, 180, 0, siteBTop, -440, 1, 180);
+  addRampZ(9520, 180, 0, siteBTop, -1160, -1, 180);
+  // Site B tactical cover: double crate stack & head-glitch barrier
+  addBox([96, 68, 96], [9520, siteBTop + 34, -800], darkCrateMat, true, true);
+  addBox([64, 52, 64], [9520, siteBTop + 94, -800], crateMat, true, true);
+  addBox([180, 44, 26], [9520, siteBTop + 22, -520], barrierMat, true, true);
+  addBox([180, 44, 26], [9520, siteBTop + 22, -1080], barrierMat, true, true);
+  // Long Alley shipping containers & sniper cover blocks
+  addBox([180, 112, 340], [9320, 56, 200], bunkerMat, true, true);
+  addBox([180, 112, 340], [9320, 56, -1800], bunkerMat, true, true);
+  addBox([140, 44, 28], [9720, 22, 420], barrierMat, true, true);
+  addBox([140, 44, 28], [9720, 22, -2020], barrierMat, true, true);
+  addBox([92, 68, 92], [9740, 34, -120], crateMat, true, true);
+  addBox([92, 68, 92], [9740, 34, -1480], crateMat, true, true);
+  // Market archway connector pillar separating inner courtyard & East Long
+  addBox([44, 150, 220], [9120, 75, -800], wallMat, true, true);
+
+  // ---- North & South Rear Flanking Rotates (Z: 400..1000 and Z: -2600..-2000) ----
+  const rotatePillars: Array<[number, number]> = [
+    [7100, 700], [7800, 700], [8500, 700],
+    [7100, -2300], [7800, -2300], [8500, -2300],
+  ];
+  for (const [px, pz] of rotatePillars) {
+    addBox([64, 140, 64], [px, 70, pz], steelMat, true, true);
+  }
+  addBox([180, 44, 26], [7450, 22, 640], barrierMat, true, true);
+  addBox([180, 44, 26], [8150, 22, 640], barrierMat, true, true);
+  addBox([180, 44, 26], [7450, 22, -2240], barrierMat, true, true);
+  addBox([180, 44, 26], [8150, 22, -2240], barrierMat, true, true);
+  // Angled corner crates guiding flankers
+  addBox([88, 62, 88], [9460, 31, 740], darkCrateMat, true, true);
+  addBox([88, 62, 88], [9460, 31, -2340], darkCrateMat, true, true);
+  // West Lurk Alley cover (X: 6400..6600)
+  addBox([72, 46, 56], [6500, 23, -800], crateMat, true, true);
+  addBox([72, 46, 56], [6500, 23, 180], crateMat, true, true);
+  addBox([72, 46, 56], [6500, 23, -1780], crateMat, true, true);
 
   // Subtle floor stripes marking team sides
   addBox([460, 1.5, 6], [cx, 0.8, 220], accentBlue, false, false);
