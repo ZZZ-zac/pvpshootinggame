@@ -44,7 +44,12 @@ export const computeSpreadDegrees = (
     spread += weapon.inaccuracyMove * Math.pow(ratio, curveExp);
   }
   if (weapon.scoped && !scoped && weapon.inaccuracyUnscoped) {
-    spread += weapon.inaccuracyUnscoped;
+    const isStopped = isShotAccurate(horizontalSpeed, grounded);
+    if (isStopped && weapon.inaccuracyUnscopedStand !== undefined) {
+      spread += crouching ? weapon.inaccuracyUnscopedStand * 0.75 : weapon.inaccuracyUnscopedStand;
+    } else {
+      spread += weapon.inaccuracyUnscoped;
+    }
   }
   return spread;
 };

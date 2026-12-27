@@ -64,7 +64,8 @@ export interface WeaponDefinition {
   inaccuracyCrouch: number; // degrees
   inaccuracyMove: number; // degrees at maxSpeed
   inaccuracyJump: number; // degrees while airborne
-  inaccuracyUnscoped?: number; // extra degrees when firing sniper without scope
+  inaccuracyUnscoped?: number; // extra degrees when firing sniper without scope (moving/airborne)
+  inaccuracyUnscopedStand?: number; // reduced extra degrees when firing sniper unscoped while stopped on ground
   recoil: RecoilTable;
   melee?: boolean;
 }
@@ -103,6 +104,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
     accurateSpeedRatio: 0.34,
     inaccuracyStand: 0.03, inaccuracyCrouch: 0.02, inaccuracyMove: 9.5, inaccuracyJump: 12.0,
     inaccuracyUnscoped: 7.5,
+    inaccuracyUnscopedStand: 2.2,
     recoil: { pitch: [0, 3.2], yaw: [0, 0.45] },
   },
   ak47: {
