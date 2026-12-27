@@ -193,6 +193,7 @@ const SHOT_PROFILES: Record<WeaponId, ShotProfile> = {
 export class TrainingAudio {
   private context?: AudioContext;
   private master?: DynamicsCompressorNode;
+  private inspectBus?: GainNode;
   private muted = false;
 
   setMuted(muted: boolean): void {
@@ -218,6 +219,32 @@ export class TrainingAudio {
     return this.master ?? this.context?.destination;
   }
 
+  cancelInspect(): void {
+    const context = this.context;
+    const bus = this.inspectBus;
+    if (!bus || !context) return;
+    const now = context.currentTime;
+    bus.gain.cancelScheduledValues(now);
+    bus.gain.setValueAtTime(bus.gain.value, now);
+    bus.gain.linearRampToValueAtTime(0, now + 0.02);
+    this.inspectBus = undefined;
+    window.setTimeout(() => {
+      try { bus.disconnect(); } catch { /* ignore */ }
+    }, 60);
+  }
+
+  private newInspectBus(): AudioNode | undefined {
+    this.cancelInspect();
+    const context = this.context;
+    const out = this.output;
+    if (!context || !out) return undefined;
+    const bus = context.createGain();
+    bus.gain.setValueAtTime(1, context.currentTime);
+    bus.connect(out);
+    this.inspectBus = bus;
+    return bus;
+  }
+
   private noiseBurst(
     duration: number,
     startFreq: number,
@@ -227,9 +254,10 @@ export class TrainingAudio {
     delay = 0,
     type: BiquadFilterType = 'bandpass',
     decayPow = 2.2,
+    dest?: AudioNode,
   ): void {
     const context = this.context;
-    const out = this.output;
+    const out = dest ?? this.output;
     if (!context || !out || this.muted || volume <= 0) return;
     const start = context.currentTime + delay;
     const len = Math.max(1, Math.ceil(context.sampleRate * duration));
@@ -257,15 +285,15 @@ export class TrainingAudio {
 
   // Real steel-on-steel metallic clack/click (inharmonic high-passed partials + sharp noise transient)
   // Avoids soft triangle sine-like plucks that sound like water droplets.
-  private metalClink(freq: number, duration: number, volume: number, delay = 0): void {
+  private metalClink(freq: number, duration: number, volume: number, delay = 0, dest?: AudioNode): void {
     const context = this.context;
-    const out = this.output;
+    const out = dest ?? this.output;
     if (!context || !out || this.muted || volume <= 0) return;
     const start = context.currentTime + delay;
 
     // 1. Sharp broadband metallic impact transient ("clack/tick")
     const clickDur = Math.min(0.032, Math.max(0.012, duration * 0.55));
-    this.noiseBurst(clickDur, Math.max(2200, freq * 3.0), Math.max(1200, freq * 1.4), 0.85, volume * 2.4, delay, 'highpass', 3.2);
+    this.noiseBurst(clickDur, Math.max(2200, freq * 3.0), Math.max(1200, freq * 1.4), 0.85, volume * 2.4, delay, 'highpass', 3.2, out);
 
     // 2. Short inharmonic metallic ring (high-passed sawtooth/square cluster — bright, harsh, metallic)
     const hp = context.createBiquadFilter();
@@ -292,10 +320,10 @@ export class TrainingAudio {
   }
 
   // Crunchy metallic sliding friction (steel bolt/carrier/mag sliding on steel rails)
-  private metalScrape(duration: number, centerFreq: number, volume: number, delay = 0): void {
+  private metalScrape(duration: number, centerFreq: number, volume: number, delay = 0, dest?: AudioNode): void {
     // Low-Q gritty rail friction + crisp high metallic hiss (no resonant "water drip" bandpass sweep)
-    this.noiseBurst(duration, centerFreq, centerFreq * 1.12, 0.95, volume, delay, 'bandpass', 1.3);
-    this.noiseBurst(duration * 0.9, Math.max(3200, centerFreq * 1.85), Math.max(2800, centerFreq * 1.55), 0.7, volume * 0.6, delay + 0.004, 'highpass', 1.4);
+    this.noiseBurst(duration, centerFreq, centerFreq * 1.12, 0.95, volume, delay, 'bandpass', 1.3, dest);
+    this.noiseBurst(duration * 0.9, Math.max(3200, centerFreq * 1.85), Math.max(2800, centerFreq * 1.55), 0.7, volume * 0.6, delay + 0.004, 'highpass', 1.4, dest);
   }
 
   shot(weaponId: WeaponId = 'awp'): void {
@@ -557,5 +585,79 @@ export class TrainingAudio {
     this.metalClink(1850, 0.14, 0.10, 0);
     this.tone(2640, 0.18, 0.032, 0.03);
     this.tone(3520, 0.16, 0.022, 0.06);
+  }
+
+  // Weapon-specific procedural inspect foley synced to GUN_INSPECT_DURATIONS in src/main.ts.
+  // Routed through a dedicated inspectBus so firing/scoping/reloading/switching cancels immediately.
+  inspect(weaponId: WeaponId): void {
+    if (weaponId === 'katana') {
+      this.katanaDraw();
+      return;
+    }
+    if (!this.context || !this.output || this.muted) return;
+    if (this.context.state === 'suspended') void this.context.resume();
+    const bus = this.newInspectBus();
+    if (!bus) return;
+
+    const brush = (dur: number, freq: number, vol: number, delay: number): void => {
+      this.noiseBurst(dur, freq, freq * 0.72, 0.75, vol, delay, 'bandpass', 1.6, bus);
+    };
+
+    switch (weaponId) {
+      case 'awp': // 3.40s: scope lift → slow .338 bolt press-check → dramatic side-roll → return
+        brush(0.22, 420, 0.10, 0.08); // heavy chassis lift
+        this.metalClink(880, 0.036, 0.07, 0.36, bus); // sling/scope mount tick
+        this.metalClink(980, 0.044, 0.13, 0.95, bus); // bolt handle lift
+        this.metalScrape(0.28, 2000, 0.17, 1.06, bus); // slow bolt slide back
+        this.metalClink(800, 0.042, 0.12, 1.40, bus); // rear stop chamber peek
+        this.metalScrape(0.26, 2250, 0.16, 1.56, bus); // slow bolt push forward
+        this.metalClink(1080, 0.056, 0.16, 1.92, bus); // heavy bolt lock clunk
+        brush(0.28, 520, 0.12, 2.22); // dramatic side-roll whoosh
+        this.metalClink(1120, 0.032, 0.08, 2.62, bus); // bipod/sling settle
+        brush(0.18, 380, 0.09, 3.16); // return to shoulder
+        break;
+      case 'ak47': // 2.80s: wood tilt → banana-mag rock check → reverse whip → charging-handle peek → return
+        brush(0.18, 500, 0.09, 0.08); // wood tilt
+        this.metalClink(1160, 0.036, 0.13, 0.60, bus); // paddle latch click
+        this.metalScrape(0.12, 2350, 0.15, 0.68, bus); // mag dip down
+        this.metalScrape(0.11, 2500, 0.17, 0.95, bus); // rock mag back in
+        this.metalClink(1000, 0.050, 0.18, 1.08, bus); // firm steel seating tap
+        brush(0.24, 720, 0.13, 1.34); // reverse whip across
+        this.metalScrape(0.14, 2650, 0.18, 1.95, bus); // charging handle peek pull
+        this.metalClink(1260, 0.040, 0.15, 2.12, bus); // dust-cover carrier snap
+        brush(0.16, 440, 0.08, 2.58); // return grip settle
+        break;
+      case 'm4a1': // 2.70s: suppressor sweep → smooth barrel roll → low collar support → return
+        brush(0.28, 620, 0.10, 0.12); // long suppressor sweep
+        this.metalClink(1420, 0.026, 0.06, 0.52, bus); // matte aluminum glint tick
+        brush(0.30, 560, 0.11, 0.94); // barrel-axis roll
+        this.metalClink(1300, 0.032, 0.08, 1.34, bus); // sling swivel tick
+        brush(0.18, 460, 0.09, 1.80); // gloved hand support under suppressor
+        this.metalClink(1480, 0.036, 0.09, 1.92, bus); // collar tap
+        brush(0.16, 420, 0.08, 2.48); // return grip settle
+        break;
+      case 'm4a4': // 2.60s: tactical cant → rear T-charging handle press-check → vertical flip → return
+        brush(0.18, 540, 0.09, 0.08); // tactical cant
+        this.metalClink(1520, 0.030, 0.12, 0.58, bus); // charging handle latch
+        this.metalScrape(0.14, 3300, 0.16, 0.66, bus); // pull back halfway
+        this.metalClink(1340, 0.044, 0.16, 0.96, bus); // crisp bolt-catch slap
+        brush(0.26, 760, 0.13, 1.36); // steep vertical barrel-up flip
+        this.metalClink(1420, 0.032, 0.08, 1.72, bus); // quad-rail settle tick
+        brush(0.18, 440, 0.08, 2.34); // return grip settle
+        break;
+      case 'deagle': // 2.60s: 360° finger spin → sideways chrome catch → slide press-check → return
+        brush(0.22, 1100, 0.11, 0.10); // spin whoosh 1
+        this.metalClink(1680, 0.028, 0.09, 0.22, bus); // trigger-guard ring tick
+        brush(0.20, 1280, 0.10, 0.44); // spin whoosh 2
+        this.metalClink(1080, 0.048, 0.16, 0.90, bus); // heavy chrome catch slap
+        brush(0.10, 620, 0.12, 0.92); // palm catch thud
+        this.metalScrape(0.14, 2450, 0.18, 1.56, bus); // rear serration pull back
+        this.metalClink(1180, 0.038, 0.15, 1.76, bus); // half-rack press-check tick
+        this.metalClink(960, 0.052, 0.18, 1.94, bus); // heavy spring return clack
+        brush(0.14, 480, 0.08, 2.36); // return grip settle
+        break;
+      default:
+        break;
+    }
   }
 }

@@ -665,6 +665,7 @@ const switchWeapon = (id: WeaponId): void => {
   katanaMeleeNextIndex = 0;
   katanaInspectStart = 0;
   gunInspectStart = 0;
+  audio.cancelInspect();
   player.resetRecoil();
   player.maxSpeed = weapon.currentMaxSpeed;
   gunModel = buildGunModel(id);
@@ -855,6 +856,7 @@ const fire = (): void => {
   }
   const scopedShot = weapon.visualScoped;
   gunInspectStart = 0;
+  audio.cancelInspect();
   player.syncCamera(1);
   spawner.setTime(simulationTime, settings);
   const origin = player.camera.getWorldPosition(new THREE.Vector3());
@@ -969,12 +971,14 @@ const handleEvent = (event: InputEvent): void => {
         }
       } else if (weapon.toggleScope()) {
         gunInspectStart = 0;
+        audio.cancelInspect();
         audio.scope();
       }
       break;
     case 'reload':
       if (!weapon.def.melee && weapon.reload()) {
         gunInspectStart = 0;
+        audio.cancelInspect();
         audio.reload(weapon.def.id);
       }
       break;
@@ -1013,7 +1017,7 @@ const handleEvent = (event: InputEvent): void => {
         }
       } else if (weapon.phase === 'READY' && !weapon.visualScoped) {
         gunInspectStart = nowMs();
-        audio.weaponSwitch();
+        audio.inspect(weapon.def.id);
       }
       break;
     case 'chargeDown':
@@ -2258,6 +2262,7 @@ renderer.setAnimationLoop(() => {
       katanaChargeReadyPlayed = false;
       katanaInspectStart = 0;
       gunInspectStart = 0;
+      audio.cancelInspect();
     }
     ui.setLocked(locked);
   }
