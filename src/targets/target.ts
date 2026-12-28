@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { type GameSettings, type TargetMode } from '../config';
 import { globalMovement, spotCount, targetPose } from './behaviors';
 import { createTargetModel, type TargetAnimRig, type TargetHitbox } from './model';
-import { instantiateCheyanne, onCheyanneReady, type CheyanneInstance } from '../models/cheyanne';
 
 const REACTION_TRACKED_MODES = new Set<TargetMode>(['reaction', 'flick', 'peek', 'gap']);
 const HIT_FLASH_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.75, roughness: 0.6 });
@@ -37,9 +36,6 @@ export class Target {
   private hitFlinch = 0;
   private hitFlashUntil = 0;
   private flashSavedMeshes: { mesh: THREE.Mesh; mat: THREE.Material }[] = [];
-  private cheyanne: CheyanneInstance | null = null;
-  private readonly fallbackVisibleMeshes: THREE.Mesh[] = [];
-  private disposed = false;
 
   constructor(scene: THREE.Scene, id: number, mode: TargetMode, index: number) {
     const model = createTargetModel(mode);
@@ -52,23 +48,8 @@ export class Target {
     this.index = index;
     this.spotIndex = index % spotCount(mode);
     this.movePhase = index * 1.37;
-    const hitboxSet = new Set(this.hitboxes.map((h) => h.mesh));
     for (const hitbox of this.hitboxes) hitbox.mesh.userData.target = this;
-    this.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && !hitboxSet.has(obj) && obj.geometry.type !== 'TorusGeometry') {
-        this.fallbackVisibleMeshes.push(obj);
-      }
-    });
     scene.add(this.group);
-
-    onCheyanneReady(() => {
-      if (this.disposed || this.cheyanne) return;
-      const inst = instantiateCheyanne();
-      if (!inst) return;
-      this.cheyanne = inst;
-      this.group.add(inst.root);
-      for (const m of this.fallbackVisibleMeshes) m.visible = false;
-    });
   }
 
   get alive(): boolean {
@@ -80,11 +61,11 @@ export class Target {
   }
 
   setArmor(enabled: boolean): void {
-    this.helmet.visible = this.cheyanne ? false : enabled;
+    this.helmet.visible = enabled;
   }
 
   setTime(time: number, settings: GameSettings, renderOnly = false): void {
-    this.helmet.visible = this.cheyanne ? false : settings.targetArmor;
+    this.helmet.visible = settings.targetArmor;
     const group = globalMovement(settings, this.mode);
     let justRespawned = false;
     if (this.dead) {
@@ -147,7 +128,7 @@ export class Target {
         const swing = moveFactor * 0.6;
         const airBlend = airborne ? 1 : 0;
 
-        // Keep articulated hitbox rig synced to movement
+        // Legs: forward/back stride blended with outward strafe flare and mid-air tuck
         const legStrafe = stride * Math.abs(strafeFactor) * 0.2;
         const targetLegLX = airborne ? -0.38 : stride * swing * (0.45 + 0.55 * Math.abs(fwdFactor));
         const targetLegRX = airborne ? 0.26 : -stride * swing * (0.45 + 0.55 * Math.abs(fwdFactor));
@@ -159,6 +140,7 @@ export class Target {
         this.anim.legLeft.rotation.z += (targetLegLZ - this.anim.legLeft.rotation.z) * legLerp;
         this.anim.legRight.rotation.z += (targetLegRZ - this.anim.legRight.rotation.z) * legLerp;
 
+        // Arms: counter-swing with slight inward athletic tuck & airborne balance
         const targetArmLX = airborne ? 0.34 : -stride * swing * 0.72;
         const targetArmRX = airborne ? -0.26 : stride * swing * 0.72;
         const targetArmLZ = airborne ? 0.2 : -0.05 + Math.abs(stride) * 0.04 * moveFactor;
@@ -168,6 +150,7 @@ export class Target {
         this.anim.armLeft.rotation.z += (targetArmLZ - this.anim.armLeft.rotation.z) * legLerp;
         this.anim.armRight.rotation.z += (targetArmRZ - this.anim.armRight.rotation.z) * legLerp;
 
+        // Torso: bounce + idle breathing + landing dip + run pitch, strafe roll & hip counter-twist
         const idleBreath = Math.sin(time * 0.0028 + this.index) * 0.6;
         const runBob = Math.abs(stride) * 2.4 * moveFactor * (1 - airBlend);
         const dipOffset = -this.landDip * 4.5;
@@ -175,26 +158,10 @@ export class Target {
         this.anim.torso.rotation.x += (fwdFactor * 0.11 + (airborne ? -0.08 : 0) + this.landDip * 0.09 - this.hitFlinch * 0.28 - this.anim.torso.rotation.x) * legLerp;
         this.anim.torso.rotation.z += (-strafeFactor * 0.095 - this.anim.torso.rotation.z) * legLerp;
         this.anim.torso.rotation.y += (stride * moveFactor * 0.12 * (1 - airBlend) - this.anim.torso.rotation.y) * legLerp;
-
-        // Drive full skeletal Cheyanne rig
-        if (this.cheyanne) {
-          this.cheyanne.updatePose({
-            time,
-            moveFactor,
-            fwdFactor,
-            strafeFactor,
-            stride,
-            airborne,
-            landDip: this.landDip,
-            hitFlinch: this.hitFlinch,
-            phaseOffset: this.index * 1.1,
-          });
-        }
-
         this.hitFlinch = Math.max(0, this.hitFlinch - dt * 9.5);
 
-        // Restore original materials after brief damage pop
-        if (time >= this.hitFlashUntil) {
+        // Restore original shared materials after brief damage pop
+        if (this.flashSavedMeshes.length > 0 && time >= this.hitFlashUntil) {
           this.restoreFlash();
         }
 
@@ -240,9 +207,7 @@ export class Target {
       // Tactile non-lethal hit flinch & per-target white material swap (never mutates shared materials)
       this.hitFlinch = 1;
       this.hitFlashUntil = time + 85;
-      if (this.cheyanne) {
-        this.cheyanne.setFlashMaterial(HIT_FLASH_MAT);
-      } else if (this.flashSavedMeshes.length === 0) {
+      if (this.flashSavedMeshes.length === 0) {
         this.group.traverse((obj) => {
           if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial && obj.material.visible && obj.material.opacity > 0.5) {
             this.flashSavedMeshes.push({ mesh: obj, mat: obj.material });
@@ -255,7 +220,6 @@ export class Target {
   }
 
   private restoreFlash(): void {
-    if (this.cheyanne) this.cheyanne.setFlashMaterial(null);
     if (this.flashSavedMeshes.length === 0) return;
     for (const saved of this.flashSavedMeshes) {
       saved.mesh.material = saved.mat;
@@ -278,7 +242,6 @@ export class Target {
   }
 
   dispose(scene: THREE.Scene): void {
-    this.disposed = true;
     scene.remove(this.group);
   }
 }
