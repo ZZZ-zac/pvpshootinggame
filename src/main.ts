@@ -26,6 +26,9 @@ import { computeSpreadDegrees, isShotAccurate, traceShot } from './combat/hitsca
 import { TrainingUI } from './ui/hud';
 import { TrainingAudio } from './audio/sounds';
 import { PvPNetwork, getTeamSpawn } from './net/pvp';
+import { applyToonToObject } from './render/toon';
+import { ensureCheyanneLoaded, instantiateCheyanne, onCheyanneReady, STEP_UNITS, type CheyanneInstance } from './models/cheyanne';
+import { AnimationDevPanel } from './animation/devPanel';
 
 const app = document.getElementById('app')!;
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -41,6 +44,8 @@ app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const { colliders, coverMeshes } = createArena(scene);
+applyToonToObject(scene, 4);
+void ensureCheyanneLoaded();
 renderer.shadowMap.needsUpdate = true;
 let keybinds: Keybinds = loadKeybinds();
 const player = new Player(window.innerWidth / window.innerHeight, colliders);
@@ -78,6 +83,52 @@ let slashNudgeY = 0;
 let fpsFrames = 0;
 let fpsLastSample = nowMs();
 let currentFps = 0;
+let lastHudUpdateAt = 0;
+const _qiRay = new THREE.Raycaster();
+const _qiHitPoint = new THREE.Vector3();
+const _qiPrevPos = new THREE.Vector3();
+const _qiWaveRight = new THREE.Vector3();
+const _qiWaveUp = new THREE.Vector3();
+const _qiImpactPos = new THREE.Vector3();
+const _tmpVecA = new THREE.Vector3();
+const _tmpVecB = new THREE.Vector3();
+const _camWorldPos = new THREE.Vector3();
+const _camWorldDir = new THREE.Vector3();
+const _tpvRay = new THREE.Raycaster();
+const _tpvBack = new THREE.Vector3();
+const _tpvRight = new THREE.Vector3();
+const _tpvTarget = new THREE.Vector3();
+const _tpvDir = new THREE.Vector3();
+
+// Third-Person View (TPV) mode state — FPV remains default & untouched
+let thirdPerson = false;
+let localCheyanne: CheyanneInstance | null = null;
+let localAnimDevPanel: AnimationDevPanel | null = null;
+let localMovePhase = 0;
+let localSmoothCrouch = 0;
+let localSmoothSpeed = 0;
+let localSmoothFwd = 0;
+let localSmoothStrafe = 0;
+let localSmoothVy = 0;
+let localWasAirborne = false;
+let localLandDip = 0;
+let localPrevYaw = 0;
+const TPV_DIST = 118;
+const TPV_RIGHT = 18;
+const TPV_UP = 10;
+
+onCheyanneReady(() => {
+  if (localCheyanne) return;
+  const inst = instantiateCheyanne();
+  if (!inst) return;
+  inst.root.visible = false;
+  scene.add(inst.root);
+  localCheyanne = inst;
+  if (inst.animator) {
+    localAnimDevPanel = new AnimationDevPanel(inst.animator);
+    localAnimDevPanel.toggle(thirdPerson);
+  }
+});
 
 // Visual bullet tracers, cover/target impact markers & ejected brass shell casings
 interface TracerEffect { line: THREE.Line; expiresAt: number }
@@ -261,6 +312,7 @@ const ui = new TrainingUI({
   onBay: (id) => switchBay(id),
   onResetStats: () => resetStats(),
   onMute: (muted) => audio.setMuted(muted),
+  onToggleView: () => toggleThirdPerson(),
   onPvpHost: (name) => pvp.hostRoom(name),
   onPvpJoin: (code, name) => pvp.joinRoom(code, name),
   onPvpLeave: () => pvp.leave(),
@@ -752,6 +804,21 @@ const switchWeapon = (id: WeaponId): void => {
   if (id === 'katana') audio.katanaDraw();
   else audio.weaponSwitch();
 };
+
+const toggleThirdPerson = (): void => {
+  thirdPerson = !thirdPerson;
+  ui.setThirdPerson(thirdPerson);
+  if (!thirdPerson && localCheyanne) localCheyanne.root.visible = false;
+  localAnimDevPanel?.toggle(thirdPerson);
+  ui.toast(thirdPerson ? '已切換：第三人稱視角 (TPV)' : '已切換：第一人稱視角 (FPV)');
+};
+
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyV' || e.repeat) return;
+  const tag = (e.target as HTMLElement | null)?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (active && !ui.isPanelOpen) toggleThirdPerson();
+});
 
 const toggleKnife = (): void => {
   if (weapon.def.id === 'katana') switchWeapon(lastGunId);
@@ -1265,9 +1332,9 @@ const updateEffects = (now: number, dt: number): void => {
       depthWrite: false,
     });
     const mote = new THREE.Mesh(qiSparkGeo, mat);
-    const localOffset = new THREE.Vector3(-18 + (Math.random() - 0.5) * 6, -15 + (Math.random() - 0.5) * 4, -22 + (Math.random() - 0.5) * 6);
-    localOffset.applyQuaternion(player.camera.quaternion).add(player.camera.getWorldPosition(new THREE.Vector3()));
-    mote.position.copy(localOffset);
+    _tmpVecA.set(-18 + (Math.random() - 0.5) * 6, -15 + (Math.random() - 0.5) * 4, -22 + (Math.random() - 0.5) * 6);
+    _tmpVecA.applyQuaternion(player.camera.quaternion).add(player.camera.getWorldPosition(_tmpVecB));
+    mote.position.copy(_tmpVecA);
     scene.add(mote);
     qiParticles.push({
       mesh: mote,
@@ -1359,8 +1426,6 @@ const updateEffects = (now: number, dt: number): void => {
   if (swordQiWaves.length > 0) {
     const targetMeshes = spawner.getHitboxMeshes();
     const pvpMeshes = pvp.connected ? pvp.getHitboxMeshes() : [];
-    const ray = new THREE.Raycaster();
-    const hitPoint = new THREE.Vector3();
     for (let i = swordQiWaves.length - 1; i >= 0; i--) {
       const w = swordQiWaves[i];
       if (now >= w.expiresAt) {
@@ -1368,7 +1433,7 @@ const updateEffects = (now: number, dt: number): void => {
         swordQiWaves.splice(i, 1);
         continue;
       }
-      const prevPos = w.pos.clone();
+      _qiPrevPos.copy(w.pos);
       const stepDist = SWORD_QI_SPEED * dt;
       w.pos.addScaledVector(w.vel, dt);
       w.group.position.copy(w.pos);
@@ -1385,10 +1450,10 @@ const updateEffects = (now: number, dt: number): void => {
       w.light.intensity = 5.5 * alpha;
 
       // Stop if wave strikes solid cover
-      ray.set(prevPos, w.dir);
-      ray.near = 0;
-      ray.far = stepDist + 6;
-      const coverHits = ray.intersectObjects(coverMeshes, false);
+      _qiRay.set(_qiPrevPos, w.dir);
+      _qiRay.near = 0;
+      _qiRay.far = stepDist + 6;
+      const coverHits = _qiRay.intersectObjects(coverMeshes, false);
       if (coverHits.length > 0) {
         spawnImpact(coverHits[0].point, 'cover');
         spawnQiBurst(coverHits[0].point, w.group.quaternion, 1.0);
@@ -1398,23 +1463,23 @@ const updateEffects = (now: number, dt: number): void => {
       }
 
       // Check training target hitboxes using generous crescent envelope
-      const waveRight = new THREE.Vector3(1, 0, 0).applyQuaternion(w.group.quaternion);
-      const waveUp = new THREE.Vector3(0, 1, 0).applyQuaternion(w.group.quaternion);
+      _qiWaveRight.set(1, 0, 0).applyQuaternion(w.group.quaternion);
+      _qiWaveUp.set(0, 1, 0).applyQuaternion(w.group.quaternion);
       for (const mesh of targetMeshes) {
         const target = mesh.userData.target as import('./targets/target').Target | undefined;
         const part = (mesh.userData.hitbox as HitboxName | undefined) ?? 'chest';
         if (!target || !target.alive || w.hitTargetIds.has(target.id)) continue;
-        mesh.getWorldPosition(hitPoint);
-        const rel = hitPoint.sub(w.pos);
+        mesh.getWorldPosition(_qiHitPoint);
+        _qiImpactPos.copy(_qiHitPoint);
+        const rel = _qiHitPoint.sub(w.pos);
         const dz = Math.abs(rel.dot(w.dir));
-        const dx = Math.abs(rel.dot(waveRight));
-        const dy = Math.abs(rel.dot(waveUp));
+        const dx = Math.abs(rel.dot(_qiWaveRight));
+        const dy = Math.abs(rel.dot(_qiWaveUp));
         if (dz <= Math.max(22, stepDist * 0.9) && dx <= SWORD_QI_HALF_WIDTH * scale && dy <= SWORD_QI_HALF_HEIGHT * scale) {
           w.hitTargetIds.add(target.id);
           stats.hits++;
-          const impactPos = mesh.getWorldPosition(new THREE.Vector3());
-          spawnImpact(impactPos, 'hit');
-          spawnQiBurst(impactPos, w.group.quaternion, 1.15);
+          spawnImpact(_qiImpactPos, 'hit');
+          spawnQiBurst(_qiImpactPos, w.group.quaternion, 1.15);
           const damage = target.applyDamage(SWORD_QI_DAMAGE, simulationTime);
           if (damage.killed) {
             hitstopUntil = now + 30;
@@ -1446,17 +1511,17 @@ const updateEffects = (now: number, dt: number): void => {
         if (!pvpId || w.hitPvpIds.has(pvpId)) continue;
         const avatar = pvp.getAvatar(pvpId);
         if (!avatar || !avatar.alive) continue;
-        mesh.getWorldPosition(hitPoint);
-        const rel = hitPoint.sub(w.pos);
+        mesh.getWorldPosition(_qiHitPoint);
+        _qiImpactPos.copy(_qiHitPoint);
+        const rel = _qiHitPoint.sub(w.pos);
         const dz = Math.abs(rel.dot(w.dir));
-        const dx = Math.abs(rel.dot(waveRight));
-        const dy = Math.abs(rel.dot(waveUp));
+        const dx = Math.abs(rel.dot(_qiWaveRight));
+        const dy = Math.abs(rel.dot(_qiWaveUp));
         if (dz <= Math.max(22, stepDist * 0.9) && dx <= SWORD_QI_HALF_WIDTH * scale && dy <= SWORD_QI_HALF_HEIGHT * scale) {
           w.hitPvpIds.add(pvpId);
           const killed = avatar.hp - SWORD_QI_DAMAGE <= 0;
-          const impactPos = mesh.getWorldPosition(new THREE.Vector3());
-          spawnImpact(impactPos, 'hit');
-          spawnQiBurst(impactPos, w.group.quaternion, 1.15);
+          spawnImpact(_qiImpactPos, 'hit');
+          spawnQiBurst(_qiImpactPos, w.group.quaternion, 1.15);
           pvp.sendHit(pvpId, SWORD_QI_DAMAGE, part, killed);
           audio.hit(killed, false);
           ui.showShot({ damage: SWORD_QI_DAMAGE, killed, part, qi: true });
@@ -1485,7 +1550,9 @@ const render = (alpha: number): void => {
   const inHitstop = now < hitstopUntil;
   player.syncCamera(alpha);
   if (!inHitstop) {
-    spawner.setTime(simulationTime + alpha * tickDuration, settings, true);
+    player.camera.getWorldPosition(_camWorldPos);
+    player.camera.getWorldDirection(_camWorldDir);
+    spawner.setTime(simulationTime + alpha * tickDuration, settings, true, _camWorldPos, _camWorldDir);
   }
   const decay = Math.min(1, frameDt * 14);
   camRoll += (0 - camRoll) * decay;
@@ -1514,7 +1581,7 @@ const render = (alpha: number): void => {
     player.camera.updateProjectionMatrix();
   }
 
-  gunModel.group.visible = !scoped;
+  gunModel.group.visible = !scoped && !thirdPerson;
   const deployDrop = weapon.deployProgress * 12;
   const isBolt = weapon.def.bolt;
   const shotKick = isBolt ? 0 : weapon.fireKick;
@@ -2345,10 +2412,16 @@ const render = (alpha: number): void => {
   }
 
   if (gunModel.leftHand) {
-    gunModel.leftHand.visible = handVisible;
     if (handVisible) {
+      gunModel.leftHand.visible = true;
       gunModel.leftHand.position.set(handX, handY, handZ);
       gunModel.leftHand.rotation.set(handRotX, handRotY, handRotZ);
+    } else if (gunModel.leftHandRest) {
+      gunModel.leftHand.visible = true;
+      gunModel.leftHand.position.set(...gunModel.leftHandRest.pos);
+      gunModel.leftHand.rotation.set(...gunModel.leftHandRest.rot);
+    } else {
+      gunModel.leftHand.visible = false;
     }
   }
 
@@ -2464,7 +2537,115 @@ const render = (alpha: number): void => {
     weapon.phase === 'DEPLOY' ? weapon.progress :
     weapon.phase === 'BOLT' ? weapon.progress : 0;
 
-  ui.update({
+  // Third-person character animation & wall-safe over-shoulder camera (zero cost & untouched when in FPV)
+  if (thirdPerson && !scoped) {
+    if (localCheyanne) {
+      const eyeOffset = player.crouching ? 46 : 64;
+      const bodyX = player.position.x;
+      const bodyY = player.position.y - eyeOffset;
+      const bodyZ = player.position.z;
+      localCheyanne.root.visible = true;
+      localCheyanne.root.position.set(bodyX, bodyY, bodyZ);
+      localCheyanne.root.rotation.y = player.yaw;
+
+      const sinY = Math.sin(player.yaw);
+      const cosY = Math.cos(player.yaw);
+      const instFwd = -player.velocity.x * sinY - player.velocity.z * cosY;
+      const instStrafe = player.velocity.x * cosY - player.velocity.z * sinY;
+      const instSpeed = Math.hypot(player.velocity.x, player.velocity.z);
+      const sm = Math.min(1, frameDt * 12);
+      localSmoothSpeed += (instSpeed - localSmoothSpeed) * sm;
+      localSmoothFwd += (instFwd - localSmoothFwd) * sm;
+      localSmoothStrafe += (instStrafe - localSmoothStrafe) * sm;
+      localSmoothVy += (player.velocity.y - localSmoothVy) * Math.min(1, frameDt * 14);
+      localSmoothCrouch += ((player.crouching ? 1 : 0) - localSmoothCrouch) * Math.min(1, frameDt * 14);
+
+      const airborne = !player.grounded;
+      // Shared edge flags derived from localWasAirborne (drives both legacy localLandDip and CharacterAnimator)
+      const justJumped = !localWasAirborne && airborne;
+      const justLanded = localWasAirborne && !airborne;
+      if (justLanded) localLandDip = Math.min(1, Math.max(localLandDip, 0.85));
+      localWasAirborne = airborne;
+      localLandDip = Math.max(0, localLandDip - frameDt * 3.8);
+
+      let dyaw = player.yaw - localPrevYaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      localPrevYaw = player.yaw;
+      const turnRate = frameDt > 0.0005 ? dyaw / frameDt : 0;
+
+      const moveFactor = Math.min(1, localSmoothSpeed / 220);
+      const fwdFactor = Math.max(-1, Math.min(1, localSmoothFwd / 220));
+      const strafeFactor = Math.max(-1, Math.min(1, localSmoothStrafe / 220));
+      if (instSpeed > 8 && !airborne) {
+        localMovePhase += ((instSpeed * frameDt) / STEP_UNITS) * Math.PI;
+      }
+
+      localCheyanne.updatePose({
+        time: now,
+        dt: frameDt,
+        moveFactor,
+        fwdFactor,
+        strafeFactor,
+        stride: Math.sin(localMovePhase),
+        movePhase: localMovePhase,
+        airborne,
+        vy: localSmoothVy,
+        turnRate,
+        landDip: localLandDip,
+        hitFlinch: 0,
+        aimPitch: player.pitch,
+        crouch: localSmoothCrouch,
+        holdingGun: !weapon.def.melee,
+        weaponId: weapon.def.id,
+        fireKick: weapon.fireKick,
+        reloadProgress: weapon.phase === 'RELOAD' ? weapon.reloadProgress : 0,
+        phaseOffset: 0,
+      });
+
+      if (localCheyanne.animator) {
+        const animSnap = localCheyanne.animator.update({
+          rawDelta: Math.min(frameDt, 1 / 30),
+          velXUnits: player.velocity.x,
+          velZUnits: player.velocity.z,
+          verticalVelocityUnits: player.velocity.y,
+          airborne,
+          justJumped,
+          justLanded,
+          desiredHeadingRad: player.yaw,
+          aiming: false,
+          fallbackGroundY: bodyY,
+        });
+        localAnimDevPanel?.updateOverlay(animSnap);
+      }
+    }
+
+    // Pull camera smoothly behind & over right shoulder, clamping against cover walls
+    _tpvBack.set(0, 0, 1).applyQuaternion(player.camera.quaternion).normalize();
+    _tpvRight.set(1, 0, 0).applyQuaternion(player.camera.quaternion).normalize();
+    _tpvTarget.copy(player.camera.position)
+      .addScaledVector(_tpvBack, TPV_DIST)
+      .addScaledVector(_tpvRight, TPV_RIGHT);
+    _tpvTarget.y += TPV_UP;
+    _tpvDir.subVectors(_tpvTarget, player.camera.position);
+    const fullDist = _tpvDir.length();
+    if (fullDist > 1) {
+      _tpvDir.divideScalar(fullDist);
+      _tpvRay.set(player.camera.position, _tpvDir);
+      _tpvRay.near = 2;
+      _tpvRay.far = fullDist;
+      const wallHits = _tpvRay.intersectObjects(coverMeshes, false);
+      const safeDist = wallHits.length > 0 ? Math.max(12, wallHits[0].distance - 8) : fullDist;
+      player.camera.position.addScaledVector(_tpvDir, safeDist);
+    }
+    player.camera.updateMatrixWorld(true);
+  } else if (localCheyanne && localCheyanne.root.visible) {
+    localCheyanne.root.visible = false;
+  }
+
+  if (now - lastHudUpdateAt >= 33) {
+    lastHudUpdateAt = now;
+    ui.update({
     weaponId: weapon.def.id,
     magSize: weapon.def.magazine,
     isMelee: Boolean(weapon.def.melee),
@@ -2493,6 +2674,7 @@ const render = (alpha: number): void => {
       ready: katanaCharged,
     },
   });
+  }
   renderer.render(scene, player.camera);
 };
 

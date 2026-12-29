@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { type GameSettings, type TargetMode } from '../config';
 import { globalMovement, spotCount, targetPose } from './behaviors';
 import { createTargetModel, type TargetAnimRig, type TargetHitbox } from './model';
-import { instantiateCheyanne, onCheyanneReady, type CheyanneInstance } from '../models/cheyanne';
+import { instantiateCheyanne, onCheyanneReady, STEP_UNITS, type CheyanneInstance } from '../models/cheyanne';
 
 const REACTION_TRACKED_MODES = new Set<TargetMode>(['reaction', 'flick', 'peek', 'gap']);
 const HIT_FLASH_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.75, roughness: 0.6 });
@@ -10,7 +10,6 @@ const HIT_FLASH_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive
 export class Target {
   readonly group: THREE.Group;
   readonly hitboxes: TargetHitbox[];
-  readonly helmet: THREE.Mesh;
   readonly anim: TargetAnimRig;
   readonly id: number;
   readonly mode: TargetMode;
@@ -36,29 +35,20 @@ export class Target {
   private landDip = 0;
   private hitFlinch = 0;
   private hitFlashUntil = 0;
-  private flashSavedMeshes: { mesh: THREE.Mesh; mat: THREE.Material }[] = [];
   private cheyanne: CheyanneInstance | null = null;
-  private readonly fallbackVisibleMeshes: THREE.Mesh[] = [];
   private disposed = false;
 
   constructor(scene: THREE.Scene, id: number, mode: TargetMode, index: number) {
     const model = createTargetModel(mode);
     this.group = model.group;
     this.hitboxes = model.hitboxes;
-    this.helmet = model.helmet;
     this.anim = model.anim;
     this.id = id;
     this.mode = mode;
     this.index = index;
     this.spotIndex = index % spotCount(mode);
     this.movePhase = index * 1.37;
-    const hitboxSet = new Set(this.hitboxes.map((h) => h.mesh));
     for (const hitbox of this.hitboxes) hitbox.mesh.userData.target = this;
-    this.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && !hitboxSet.has(obj) && obj.geometry.type !== 'TorusGeometry') {
-        this.fallbackVisibleMeshes.push(obj);
-      }
-    });
     scene.add(this.group);
 
     onCheyanneReady(() => {
@@ -67,7 +57,6 @@ export class Target {
       if (!inst) return;
       this.cheyanne = inst;
       this.group.add(inst.root);
-      for (const m of this.fallbackVisibleMeshes) m.visible = false;
     });
   }
 
@@ -79,12 +68,11 @@ export class Target {
     return this.health;
   }
 
-  setArmor(enabled: boolean): void {
-    this.helmet.visible = this.cheyanne ? false : enabled;
+  setArmor(_enabled: boolean): void {
+    // Cheyanne model has no separate boxman helmet mesh
   }
 
-  setTime(time: number, settings: GameSettings, renderOnly = false): void {
-    this.helmet.visible = this.cheyanne ? false : settings.targetArmor;
+  setTime(time: number, settings: GameSettings, renderOnly = false, camPos?: THREE.Vector3, camDir?: THREE.Vector3): void {
     const group = globalMovement(settings, this.mode);
     let justRespawned = false;
     if (this.dead) {
@@ -138,10 +126,20 @@ export class Target {
         this.landDip = Math.max(0, this.landDip - dt * 3.8);
 
         const moveFactor = Math.min(1, this.smoothSpeed / 120);
-        const fwdFactor = Math.max(-1, Math.min(1, -this.smoothVz / 120));
-        const strafeFactor = Math.max(-1, Math.min(1, this.smoothVx / 120));
-        if (moveFactor > 0.03 && !airborne) {
-          this.movePhase += (4.8 + moveFactor * 7.8) * dt;
+        // Smoothly rotate character to face movement direction (local -Z is forward)
+        const targetYaw = this.smoothSpeed > 12 ? Math.atan2(-this.smoothVx, -this.smoothVz) : 0;
+        let dyaw = targetYaw - this.group.rotation.y;
+        while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+        while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+        const yawStep = dyaw * (1 - Math.exp(-10 * dt));
+        this.group.rotation.y += yawStep;
+        const turnRate = yawStep / dt;
+
+        // Since body now turns toward movement, run forward in local space instead of strafing sideways
+        const fwdFactor = moveFactor;
+        const strafeFactor = 0;
+        if (dist > 0.05 && dist < 120 && !airborne) {
+          this.movePhase += (dist / STEP_UNITS) * Math.PI;
         }
         const stride = Math.sin(this.movePhase);
         const swing = moveFactor * 0.6;
@@ -176,19 +174,39 @@ export class Target {
         this.anim.torso.rotation.z += (-strafeFactor * 0.095 - this.anim.torso.rotation.z) * legLerp;
         this.anim.torso.rotation.y += (stride * moveFactor * 0.12 * (1 - airBlend) - this.anim.torso.rotation.y) * legLerp;
 
-        // Drive full skeletal Cheyanne rig
-        if (this.cheyanne) {
-          this.cheyanne.updatePose({
-            time,
-            moveFactor,
-            fwdFactor,
-            strafeFactor,
-            stride,
-            airborne,
-            landDip: this.landDip,
-            hitFlinch: this.hitFlinch,
-            phaseOffset: this.index * 1.1,
-          });
+        // Cull far/off-bay/behind-camera Cheyanne rigs & skip 395-bone updates when not drawn
+        if (this.cheyanne && renderOnly) {
+          let showMesh = !REACTION_TRACKED_MODES.has(this.mode) || pose.visible;
+          if (showMesh && camPos && camDir) {
+            const dx = pose.x - camPos.x;
+            const dy = pose.y + 40 - camPos.y;
+            const dz = pose.z - camPos.z;
+            const distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq > 2200 * 2200) {
+              showMesh = false;
+            } else if (distSq > 240 * 240) {
+              const dot = (dx * camDir.x + dy * camDir.y + dz * camDir.z) / Math.sqrt(distSq);
+              if (dot < -0.15) showMesh = false;
+            }
+          }
+          this.cheyanne.root.visible = showMesh;
+          if (showMesh) {
+            this.cheyanne.updatePose({
+              time,
+              dt,
+              moveFactor,
+              fwdFactor,
+              strafeFactor,
+              stride,
+              movePhase: this.movePhase,
+              airborne,
+              vy: this.smoothVy,
+              turnRate,
+              landDip: this.landDip,
+              hitFlinch: this.hitFlinch,
+              phaseOffset: this.index * 1.1,
+            });
+          }
         }
 
         this.hitFlinch = Math.max(0, this.hitFlinch - dt * 9.5);
@@ -215,7 +233,14 @@ export class Target {
     } else {
       this.group.visible = true;
     }
-    this.group.updateMatrixWorld(true);
+    if (!renderOnly && this.group.visible) {
+      // Update only the hitbox hierarchy for physics/hitscan (never traverse 395 Cheyanne bones per sub-tick)
+      this.group.updateMatrix();
+      this.group.matrixWorld.copy(this.group.matrix);
+      this.anim.torso.updateMatrixWorld(true);
+      this.anim.legLeft.updateMatrixWorld(true);
+      this.anim.legRight.updateMatrixWorld(true);
+    }
   }
 
   applyDamage(rawDamage: number, time: number): { damage: number; killed: boolean; hp: number; reactionMs?: number } {
@@ -242,13 +267,6 @@ export class Target {
       this.hitFlashUntil = time + 85;
       if (this.cheyanne) {
         this.cheyanne.setFlashMaterial(HIT_FLASH_MAT);
-      } else if (this.flashSavedMeshes.length === 0) {
-        this.group.traverse((obj) => {
-          if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial && obj.material.visible && obj.material.opacity > 0.5) {
-            this.flashSavedMeshes.push({ mesh: obj, mat: obj.material });
-            obj.material = HIT_FLASH_MAT;
-          }
-        });
       }
     }
     return { damage, killed, hp: this.health, reactionMs };
@@ -256,11 +274,6 @@ export class Target {
 
   private restoreFlash(): void {
     if (this.cheyanne) this.cheyanne.setFlashMaterial(null);
-    if (this.flashSavedMeshes.length === 0) return;
-    for (const saved of this.flashSavedMeshes) {
-      saved.mesh.material = saved.mat;
-    }
-    this.flashSavedMeshes.length = 0;
   }
 
   private respawn(): void {
@@ -268,6 +281,7 @@ export class Target {
     this.dead = false;
     this.health = 100;
     this.group.rotation.z = 0;
+    this.group.rotation.y = 0;
     const count = spotCount(this.mode);
     if (count > 1) {
       let next = Math.floor(Math.random() * count);

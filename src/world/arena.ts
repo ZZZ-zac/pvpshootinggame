@@ -357,6 +357,8 @@ export const createArena = (scene: THREE.Scene): ArenaResult => {
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.bias = -0.0008;
+  sun.shadow.normalBias = 2.0;
+  sun.shadow.radius = 1;
   sun.shadow.camera.left = -5200;
   sun.shadow.camera.right = 5400;
   sun.shadow.camera.top = 3400;

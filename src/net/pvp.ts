@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TEAM_SPAWNS, type HitboxName, type WeaponId } from '../config';
-import { instantiateCheyanne, onCheyanneReady, type CheyanneInstance } from '../models/cheyanne';
+import { instantiateCheyanne, onCheyanneReady, STEP_UNITS, type CheyanneInstance } from '../models/cheyanne';
 
 // Minimal PeerJS global typings (loaded from CDN in index.html so zero npm install is needed)
 interface PeerConnection {
@@ -105,7 +105,6 @@ export interface RemoteAvatar {
   name: string;
   team: PvPTeam;
   group: THREE.Group;
-  shirtMeshes: THREE.Mesh[];
   hitboxes: THREE.Mesh[];
   targetPos: THREE.Vector3;
   targetYaw: number;
@@ -137,7 +136,6 @@ export interface RemoteAvatar {
   hitFlashUntil: number;
   lastAnimPos: THREE.Vector3;
   cheyanne: CheyanneInstance | null;
-  fallbackMeshes: THREE.Mesh[];
   teamRing: THREE.Mesh;
   disposed: boolean;
 }
@@ -154,13 +152,6 @@ export interface PvPCallbacks {
 }
 
 const PEER_PREFIX = 'cs2lab-';
-const skinMat = new THREE.MeshStandardMaterial({ color: 0xc89e76, roughness: 0.9 });
-const blueShirtMat = new THREE.MeshStandardMaterial({ color: 0x2f7be0, roughness: 0.72, emissive: 0x163d73, emissiveIntensity: 0.45 });
-const goldShirtMat = new THREE.MeshStandardMaterial({ color: 0xe69a28, roughness: 0.72, emissive: 0x5c3808, emissiveIntensity: 0.45 });
-const vestMat = new THREE.MeshStandardMaterial({ color: 0x1a2024, roughness: 0.78 });
-const pantsMat = new THREE.MeshStandardMaterial({ color: 0x23292e, roughness: 0.92 });
-const helmetMat = new THREE.MeshStandardMaterial({ color: 0x1c2530, roughness: 0.62, metalness: 0.35 });
-const gunMat = new THREE.MeshStandardMaterial({ color: 0x181d20, roughness: 0.55, metalness: 0.55 });
 const invisMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
 const HIT_FLASH_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.75, roughness: 0.6 });
 const blueRingMat = new THREE.MeshBasicMaterial({ color: 0x5ea6ff, transparent: true, opacity: 0.75, side: THREE.DoubleSide });
@@ -688,44 +679,20 @@ export class PvPNetwork {
     const torso = new THREE.Group();
     group.add(torso);
     const hitboxes: THREE.Mesh[] = [];
-    const shirtMeshes: THREE.Mesh[] = [];
-    const fallbackMeshes: THREE.Mesh[] = [];
-    const shirtMat = team === 'blue' ? blueShirtMat : goldShirtMat;
 
-    const addPart = (
+    const addHitbox = (
       parent: THREE.Object3D,
       size: [number, number, number],
       pos: [number, number, number],
-      mat: THREE.Material,
-      part?: HitboxName,
-      isShirt = false,
+      part: HitboxName,
     ): void => {
-      const geo = new THREE.BoxGeometry(...size);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(...pos);
-      mesh.receiveShadow = true;
-      parent.add(mesh);
-      fallbackMeshes.push(mesh);
-      if (isShirt) shirtMeshes.push(mesh);
-      if (part) {
-        const hb = new THREE.Mesh(geo, invisMat);
-        hb.position.set(...pos);
-        hb.userData.hitbox = part;
-        hb.userData.pvpId = id;
-        parent.add(hb);
-        hitboxes.push(hb);
-      }
+      const hb = new THREE.Mesh(new THREE.BoxGeometry(...size), invisMat);
+      hb.position.set(...pos);
+      hb.userData.hitbox = part;
+      hb.userData.pvpId = id;
+      parent.add(hb);
+      hitboxes.push(hb);
     };
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(6.3, 12, 10), skinMat);
-    head.position.set(0, 66, 0);
-    torso.add(head);
-    fallbackMeshes.push(head);
-
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(6.9, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), helmetMat);
-    helmet.position.set(0, 66.5, 0);
-    torso.add(helmet);
-    fallbackMeshes.push(helmet);
 
     const headHb = new THREE.Mesh(new THREE.SphereGeometry(7.0, 10, 8), invisMat);
     headHb.position.set(0, 66.4, 0);
@@ -734,29 +701,27 @@ export class PvPNetwork {
     torso.add(headHb);
     hitboxes.push(headHb);
 
-    addPart(torso, [28, 22, 16], [0, 50, 0], shirtMat, 'chest', true);
-    addPart(torso, [27, 10, 17.5], [0, 48, 0], vestMat);
-    addPart(torso, [24, 12, 14], [0, 33, 0], shirtMat, 'stomach', true);
+    addHitbox(torso, [28, 22, 16], [0, 50, 0], 'chest');
+    addHitbox(torso, [24, 12, 14], [0, 33, 0], 'stomach');
 
     const armLeft = new THREE.Group();
     armLeft.position.set(-18, 57, 0);
-    addPart(armLeft, [8, 30, 10], [0, -13, 0], shirtMat, 'armLeft', true);
+    addHitbox(armLeft, [8, 30, 10], [0, -13, 0], 'armLeft');
     torso.add(armLeft);
 
     const armRight = new THREE.Group();
     armRight.position.set(18, 57, 0);
-    addPart(armRight, [8, 30, 10], [0, -13, 0], shirtMat, 'armRight', true);
-    addPart(armRight, [3.5, 4.5, 32], [-4, -9, -14], gunMat);
+    addHitbox(armRight, [8, 30, 10], [0, -13, 0], 'armRight');
     torso.add(armRight);
 
     const legLeft = new THREE.Group();
     legLeft.position.set(-7.5, 32, 0);
-    addPart(legLeft, [11, 32, 14], [0, -16, 0], pantsMat, 'legLeft');
+    addHitbox(legLeft, [11, 32, 14], [0, -16, 0], 'legLeft');
     group.add(legLeft);
 
     const legRight = new THREE.Group();
     legRight.position.set(7.5, 32, 0);
-    addPart(legRight, [11, 32, 14], [0, -16, 0], pantsMat, 'legRight');
+    addHitbox(legRight, [11, 32, 14], [0, -16, 0], 'legRight');
     group.add(legRight);
 
     const labelCanvas = document.createElement('canvas');
@@ -785,7 +750,6 @@ export class PvPNetwork {
       name,
       team,
       group,
-      shirtMeshes,
       hitboxes,
       targetPos: new THREE.Vector3(spawn.x, 0, spawn.z),
       targetYaw: spawn.yaw,
@@ -817,7 +781,6 @@ export class PvPNetwork {
       hitFlashUntil: 0,
       lastAnimPos: new THREE.Vector3(spawn.x, 0, spawn.z),
       cheyanne: null,
-      fallbackMeshes,
       teamRing,
       disposed: false,
     };
@@ -827,7 +790,6 @@ export class PvPNetwork {
       if (!inst) return;
       avatar.cheyanne = inst;
       avatar.group.add(inst.root);
-      for (const m of avatar.fallbackMeshes) m.visible = false;
     });
     this.avatars.set(id, avatar);
     return avatar;
@@ -839,8 +801,6 @@ export class PvPNetwork {
     avatar.name = s.name;
     if (avatar.team !== s.team) {
       avatar.team = s.team;
-      const mat = s.team === 'blue' ? blueShirtMat : goldShirtMat;
-      for (const m of avatar.shirtMeshes) m.material = mat;
       avatar.teamRing.material = s.team === 'blue' ? blueRingMat : goldRingMat;
     }
     const eyeOffset = s.crouch ? 46 : 64;
@@ -877,12 +837,14 @@ export class PvPNetwork {
       let dyaw = avatar.targetYaw - avatar.group.rotation.y;
       while (dyaw > Math.PI) dyaw -= Math.PI * 2;
       while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-      avatar.group.rotation.y += dyaw * lerpAlpha;
+      const yawStep = dyaw * lerpAlpha;
+      avatar.group.rotation.y += yawStep;
+      const turnRate = dt > 0.0005 ? yawStep / dt : 0;
 
-      // Smooth crouch height blend instead of snapping
+      // Smooth crouch height blend (avoid squashing Cheyanne's skeleton — crouch bends her knees instead)
       const crouchTarget = avatar.crouch ? 1 : 0;
       avatar.smoothCrouch += (crouchTarget - avatar.smoothCrouch) * Math.min(1, dt * 14);
-      avatar.group.scale.y = 1 - avatar.smoothCrouch * 0.25;
+      avatar.group.scale.y = 1;
 
       // Smooth aim pitch tracking for weapon arm & upper torso
       avatar.smoothPitch += (avatar.targetPitch - avatar.smoothPitch) * Math.min(1, dt * 14);
@@ -920,8 +882,8 @@ export class PvPNetwork {
         const moveFactor = Math.min(1, avatar.smoothSpeed / 160);
         const fwdFactor = Math.max(-1, Math.min(1, avatar.smoothFwd / 160));
         const strafeFactor = Math.max(-1, Math.min(1, avatar.smoothStrafe / 160));
-        if (moveFactor > 0.03 && !airborne) {
-          avatar.movePhase += (4.8 + moveFactor * 8.2) * dt;
+        if (dist > 0.05 && dist < 120 && !airborne) {
+          avatar.movePhase += (dist / STEP_UNITS) * Math.PI;
         }
         const stride = Math.sin(avatar.movePhase);
         const swing = moveFactor * 0.64;
@@ -959,11 +921,15 @@ export class PvPNetwork {
         if (avatar.cheyanne) {
           avatar.cheyanne.updatePose({
             time: now,
+            dt,
             moveFactor,
             fwdFactor,
             strafeFactor,
             stride,
+            movePhase: avatar.movePhase,
             airborne,
+            vy: avatar.smoothVy,
+            turnRate,
             landDip: avatar.landDip,
             hitFlinch: avatar.hitFlinch,
             aimPitch: clampedPitch,
@@ -973,7 +939,7 @@ export class PvPNetwork {
           });
         }
 
-        avatar.lastAnimPos.copy(avatar.group.position);
+                avatar.lastAnimPos.copy(avatar.group.position);
       }
 
       // Brief emissive white flash on hit (per-avatar via SkinnedMesh material swap or fallback torso pulse)

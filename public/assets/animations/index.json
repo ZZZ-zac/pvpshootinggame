@@ -1,0 +1,80 @@
+{
+  "clips": [
+    {
+      "name": "idle",
+      "file": "idle.json"
+    },
+    {
+      "name": "walk",
+      "file": "walk.json"
+    },
+    {
+      "name": "run",
+      "file": "run.json"
+    },
+    {
+      "name": "sprint",
+      "file": "sprint.json"
+    },
+    {
+      "name": "crouch_idle",
+      "file": "crouch_idle.json"
+    },
+    {
+      "name": "crouch_walk",
+      "file": "crouch_walk.json"
+    },
+    {
+      "name": "strafe_l",
+      "file": "strafe_l.json"
+    },
+    {
+      "name": "strafe_r",
+      "file": "strafe_r.json"
+    },
+    {
+      "name": "turn_l",
+      "file": "turn_l.json"
+    },
+    {
+      "name": "turn_r",
+      "file": "turn_r.json"
+    },
+    {
+      "name": "jump_start",
+      "file": "jump_start.json"
+    },
+    {
+      "name": "jump_apex",
+      "file": "jump_apex.json"
+    },
+    {
+      "name": "jump_fall",
+      "file": "jump_fall.json"
+    },
+    {
+      "name": "land",
+      "file": "land.json"
+    },
+    {
+      "name": "hit_front",
+      "file": "hit_front.json"
+    },
+    {
+      "name": "hit_back",
+      "file": "hit_back.json"
+    },
+    {
+      "name": "hit_left",
+      "file": "hit_left.json"
+    },
+    {
+      "name": "hit_right",
+      "file": "hit_right.json"
+    },
+    {
+      "name": "stagger_heavy",
+      "file": "stagger_heavy.json"
+    }
+  ]
+}

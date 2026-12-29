@@ -26,6 +26,7 @@ interface UICallbacks {
   onBay: (id: BayId) => void;
   onResetStats: () => void;
   onMute: (muted: boolean) => void;
+  onToggleView: () => void;
   onPvpHost: (name: string) => void;
   onPvpJoin: (code: string, name: string) => void;
   onPvpLeave: () => void;
@@ -136,6 +137,7 @@ export class TrainingUI {
     element('close-panel').addEventListener('click', () => this.setPanel(false));
     element('reset-stats').addEventListener('click', () => this.callbacks.onResetStats());
     element('mute-button').addEventListener('click', () => this.toggleMute());
+    document.getElementById('view-toggle')?.addEventListener('click', () => this.callbacks.onToggleView());
     element<HTMLSelectElement>('weapon-select').addEventListener('change', () => {
       this.callbacks.onWeapon(element<HTMLSelectElement>('weapon-select').value as WeaponId);
     });
@@ -657,6 +659,13 @@ export class TrainingUI {
     button.setAttribute('aria-pressed', String(muted));
     button.textContent = muted ? '音效：關' : '音效：開';
     this.callbacks.onMute(muted);
+  }
+
+  setThirdPerson(enabled: boolean): void {
+    const button = document.getElementById('view-toggle');
+    if (!button) return;
+    button.setAttribute('aria-pressed', String(enabled));
+    button.innerHTML = enabled ? '視角：TPV <kbd>V</kbd>' : '視角：FPV <kbd>V</kbd>';
   }
 
   setWeapon(id: WeaponId): void {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WeaponId } from '../config';
+import { applyToonToObject } from '../render/toon';
 
 export interface GunModel {
   group: THREE.Group;
@@ -15,6 +16,8 @@ export interface GunModel {
   knifeHand?: THREE.Group;
   bladePivot?: THREE.Group;
   leftHand?: THREE.Group;
+  rightHand?: THREE.Group;
+  leftHandRest?: { pos: [number, number, number]; rot: [number, number, number] };
   muzzleFlash?: THREE.Group;
   suppressed?: boolean;
   rockMag?: boolean; // AK-style rock-and-lock magazine
@@ -566,7 +569,7 @@ const buildKatana = (): GunModel => {
   const skinMat = new THREE.MeshStandardMaterial({ color: 0xc99c7c, roughness: 0.72, metalness: 0.02 });
 
   // Forearm sleeve angling back toward bottom-right
-  knifeHand.add(box(5.0, 4.6, 17, sleeveMat, [3.0, -3.4, 12.6], [0.18, 0.26, -0.16]));
+  knifeHand.add(box(5.0, 4.6, 23, sleeveMat, [3.7, -4.0, 15.6], [0.18, 0.26, -0.16]));
   // Wrist cuff & velcro strap
   knifeHand.add(box(4.6, 4.0, 2.8, gloveMat, [1.5, -1.3, 5.2], [0.1, 0.14, -0.1]));
   knifeHand.add(box(4.8, 0.95, 1.3, knuckleMat, [1.5, 0.65, 5.2], [0.1, 0.14, -0.1]));
@@ -595,34 +598,100 @@ const GUN_BUILDERS: Record<WeaponId, () => GunModel> = {
   katana: buildKatana,
 };
 
-// Stylized tactical gloved left hand used during reload animations
-const buildLeftHand = (): THREE.Group => {
-  const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x2b363d, roughness: 0.85, metalness: 0.05 });
-  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x1b1e21, roughness: 0.78, metalness: 0.12 });
-  const knuckleMat = new THREE.MeshStandardMaterial({ color: 0x3a4046, roughness: 0.55, metalness: 0.45 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xc99c7c, roughness: 0.72, metalness: 0.02 });
+const handSleeveMat = new THREE.MeshStandardMaterial({ color: 0x2b363d, roughness: 0.85, metalness: 0.05 });
+const handGloveMat = new THREE.MeshStandardMaterial({ color: 0x1b1e21, roughness: 0.78, metalness: 0.12 });
+const handKnuckleMat = new THREE.MeshStandardMaterial({ color: 0x3a4046, roughness: 0.55, metalness: 0.45 });
+const handSkinMat = new THREE.MeshStandardMaterial({ color: 0xc99c7c, roughness: 0.72, metalness: 0.02 });
 
+// Stylized tactical gloved left hand (supports forend during normal hold & animates during reload/inspect)
+const buildLeftHand = (): THREE.Group => {
   const hand = new THREE.Group();
-  hand.visible = false;
+  hand.visible = true;
 
   // Forearm sleeve angling back toward bottom-left off-screen
-  hand.add(box(5.0, 4.4, 16, sleeveMat, [-2.2, -1.6, 12.2], [-0.14, -0.22, 0.18]));
+  hand.add(box(5.0, 4.4, 24, handSleeveMat, [-3.1, -2.5, 16.0], [-0.14, -0.22, 0.18]));
   // Wrist cuff / tactical strap
-  hand.add(box(4.6, 3.8, 2.6, gloveMat, [-0.6, -0.5, 4.2], [-0.08, -0.1, 0.1]));
-  hand.add(box(4.8, 0.9, 1.2, knuckleMat, [-0.6, 1.35, 4.2], [-0.08, -0.1, 0.1]));
+  hand.add(box(4.6, 3.8, 2.6, handGloveMat, [-0.6, -0.5, 4.2], [-0.08, -0.1, 0.1]));
+  hand.add(box(4.8, 0.9, 1.2, handKnuckleMat, [-0.6, 1.35, 4.2], [-0.08, -0.1, 0.1]));
   // Palm
-  hand.add(box(4.4, 3.2, 5.2, gloveMat, [0, 0, 0.6]));
+  hand.add(box(4.4, 3.2, 5.2, handGloveMat, [0, 0, 0.6]));
   // Hard knuckle guard
-  hand.add(box(4.6, 1.1, 1.8, knuckleMat, [0, 1.4, -0.9]));
+  hand.add(box(4.6, 1.1, 1.8, handKnuckleMat, [0, 1.4, -0.9]));
   // Curled fingers gripping upward/forward
   for (let i = 0; i < 4; i++) {
     const fx = -1.5 + i * 1.0;
-    hand.add(box(0.85, 2.6, 1.1, gloveMat, [fx, 1.6, -2.1], [-0.35, 0, 0]));
-    hand.add(box(0.8, 1.2, 0.95, skinMat, [fx, 2.7, -1.5], [0.5, 0, 0]));
+    hand.add(box(0.85, 2.6, 1.1, handGloveMat, [fx, 1.6, -2.1], [-0.35, 0, 0]));
+    hand.add(box(0.8, 1.2, 0.95, handSkinMat, [fx, 2.7, -1.5], [0.5, 0, 0]));
   }
   // Opposing thumb on the inner side
-  hand.add(box(1.1, 2.8, 1.4, gloveMat, [2.35, 0.6, -0.6], [-0.45, 0, -0.35]));
+  hand.add(box(1.1, 2.8, 1.4, handGloveMat, [2.35, 0.6, -0.6], [-0.45, 0, -0.35]));
   return hand;
+};
+
+// Stylized tactical gloved right hand (permanently grips pistol grip / trigger area)
+const buildRightHand = (): THREE.Group => {
+  const hand = new THREE.Group();
+  // Forearm sleeve angling back toward bottom-right off-screen
+  hand.add(box(5.0, 4.4, 24, handSleeveMat, [3.2, -3.4, 15.8], [0.16, 0.22, -0.14]));
+  // Wrist cuff / tactical strap
+  hand.add(box(4.5, 3.8, 2.6, handGloveMat, [1.4, -1.2, 4.8], [0.08, 0.12, -0.1]));
+  hand.add(box(4.7, 0.9, 1.2, handKnuckleMat, [1.4, 0.7, 4.8], [0.08, 0.12, -0.1]));
+  // Palm wrapping right side of pistol grip
+  hand.add(box(2.8, 4.4, 5.0, handGloveMat, [1.75, 0.0, 0.4]));
+  // Outer knuckle armor
+  hand.add(box(1.0, 3.8, 3.6, handKnuckleMat, [3.2, 0.1, 0.4]));
+  // 3 curled lower fingers wrapping across front of grip
+  for (let i = 0; i < 3; i++) {
+    const fy = -1.4 + i * 1.15;
+    hand.add(box(2.9, 0.95, 1.1, handGloveMat, [0.1, fy, -2.0], [0, 0, 0.12]));
+    hand.add(box(1.0, 0.9, 1.0, handSkinMat, [-1.45, fy - 0.1, -1.6], [0, 0, -0.12]));
+  }
+  // Index trigger finger reaching slightly forward along guard
+  hand.add(box(0.85, 0.9, 3.2, handGloveMat, [1.2, 1.9, -2.4], [0.08, -0.16, 0]));
+  hand.add(box(0.8, 0.85, 1.3, handSkinMat, [0.85, 2.0, -4.1], [0.1, -0.3, 0]));
+  // Opposing thumb wrapped behind grip
+  hand.add(box(1.2, 2.6, 1.3, handGloveMat, [-1.35, 1.4, 1.4], [-0.4, 0.2, 0.35]));
+  return hand;
+};
+
+interface HandGripPreset {
+  rightPos: [number, number, number];
+  rightRot: [number, number, number];
+  leftPos: [number, number, number];
+  leftRot: [number, number, number];
+}
+
+const HAND_GRIPS: Partial<Record<WeaponId, HandGripPreset>> = {
+  awp: {
+    rightPos: [0.4, -4.6, 7.6],
+    rightRot: [-0.26, 0, 0],
+    leftPos: [-0.5, -2.6, -15.5],
+    leftRot: [0.16, 0.14, 0.12],
+  },
+  ak47: {
+    rightPos: [0.3, -4.6, 7.0],
+    rightRot: [-0.30, 0, 0],
+    leftPos: [-0.4, -2.2, -16.8],
+    leftRot: [0.18, 0.14, 0.10],
+  },
+  m4a1: {
+    rightPos: [0.3, -4.4, 6.3],
+    rightRot: [-0.28, 0, 0],
+    leftPos: [-0.5, -1.2, -17.5],
+    leftRot: [0.16, 0.16, 0.10],
+  },
+  m4a4: {
+    rightPos: [0.3, -4.4, 6.3],
+    rightRot: [-0.28, 0, 0],
+    leftPos: [-0.5, -1.4, -17.5],
+    leftRot: [0.16, 0.16, 0.10],
+  },
+  deagle: {
+    rightPos: [0.4, -4.8, 2.6],
+    rightRot: [-0.22, 0, 0],
+    leftPos: [-2.0, -5.2, 1.4],
+    leftRot: [0.05, 0.36, 0.24],
+  },
 };
 
 export const buildGunModel = (id: WeaponId): GunModel => {
@@ -630,9 +699,20 @@ export const buildGunModel = (id: WeaponId): GunModel => {
   model.group.position.set(20, -19, -32);
   model.group.rotation.y = -0.04;
   if (!model.melee) {
+    const grip = HAND_GRIPS[id] ?? HAND_GRIPS.m4a4!;
     const leftHand = buildLeftHand();
+    leftHand.position.set(...grip.leftPos);
+    leftHand.rotation.set(...grip.leftRot);
     model.group.add(leftHand);
     model.leftHand = leftHand;
+    model.leftHandRest = { pos: grip.leftPos, rot: grip.leftRot };
+
+    const rightHand = buildRightHand();
+    rightHand.position.set(...grip.rightPos);
+    rightHand.rotation.set(...grip.rightRot);
+    model.group.add(rightHand);
+    model.rightHand = rightHand;
   }
+  applyToonToObject(model.group, 4);
   return model;
 };

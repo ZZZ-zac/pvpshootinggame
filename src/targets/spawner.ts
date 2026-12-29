@@ -29,8 +29,8 @@ export class TargetSpawner {
     }
   }
 
-  setTime(time: number, settings: GameSettings, renderOnly = false): void {
-    for (const target of this.targets) target.setTime(time, settings, renderOnly);
+  setTime(time: number, settings: GameSettings, renderOnly = false, camPos?: THREE.Vector3, camDir?: THREE.Vector3): void {
+    for (const target of this.targets) target.setTime(time, settings, renderOnly, camPos, camDir);
   }
 
   getHitboxMeshes(): THREE.Mesh[] {
