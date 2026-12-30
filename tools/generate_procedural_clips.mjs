@@ -263,7 +263,7 @@ function makeLocomotionFrame(rest, p, params, rngNoise) {
       // Snap lowest planted foot smoothly onto Y = 0
       pelvisT = buildPelvisLocalT(rest, rawDx, rawDy - clr.minBoth, 0);
     } else {
-      pelvisT = buildPelvisLocalT(rest, rawDx, rawDy + 0.065, 0);
+      pelvisT = buildPelvisLocalT(rest, rawDx, rawDy + 0.03, 0);
     }
   } else if (isIdle) {
     const clr = footClearanceY(rest, q, pelvisT);
@@ -367,8 +367,8 @@ function generateAllClips(rest) {
   const locoSpecs = [
     { name: 'idle', duration: 2.40, loop: true, isIdle: true, walkRunBlend: 0, hipAmpDeg: 0, kneeStanceDeg: 5, kneeSwingDeg: 5, torsoPitchDeg: 2, armSwingDeg: 0, stanceFraction: 1, crouchDropM: 0, bobAmpM: 0, swayAmpM: 0.012, yawAmpDeg: 0, strideLength_m: 0, referenceSpeed_ms: 0 },
     { name: 'walk', duration: 0.85, loop: true, walkRunBlend: 0, hipAmpDeg: 28, kneeStanceDeg: 12, kneeSwingDeg: 62, torsoPitchDeg: 7, armSwingDeg: 22, stanceFraction: 0.62, crouchDropM: 0.02, bobAmpM: 0.032, swayAmpM: 0.018, yawAmpDeg: 4.5, strideLength_m: 2.65, referenceSpeed_ms: 3.1 },
-    { name: 'run', duration: 0.58, loop: true, flightPhase: true, walkRunBlend: 0.78, hipAmpDeg: 46, kneeStanceDeg: 15, kneeSwingDeg: 74, torsoPitchDeg: 17, armSwingDeg: 42, stanceFraction: 0.42, crouchDropM: 0.04, bobAmpM: 0.065, swayAmpM: 0.022, yawAmpDeg: 7.0, strideLength_m: 3.45, referenceSpeed_ms: 5.95 },
-    { name: 'sprint', duration: 0.48, loop: true, flightPhase: true, walkRunBlend: 1.0, hipAmpDeg: 54, kneeStanceDeg: 16, kneeSwingDeg: 80, torsoPitchDeg: 23, armSwingDeg: 52, stanceFraction: 0.36, crouchDropM: 0.05, bobAmpM: 0.075, swayAmpM: 0.025, yawAmpDeg: 8.5, strideLength_m: 3.36, referenceSpeed_ms: 7.0 },
+    { name: 'run', duration: 0.58, loop: true, flightPhase: true, walkRunBlend: 0.78, hipAmpDeg: 30, kneeStanceDeg: 14, kneeSwingDeg: 48, torsoPitchDeg: 17, armSwingDeg: 42, stanceFraction: 0.54, crouchDropM: 0.04, bobAmpM: 0.045, swayAmpM: 0.022, yawAmpDeg: 7.0, strideLength_m: 3.45, referenceSpeed_ms: 5.95 },
+    { name: 'sprint', duration: 0.48, loop: true, flightPhase: true, walkRunBlend: 1.0, hipAmpDeg: 38, kneeStanceDeg: 15, kneeSwingDeg: 58, torsoPitchDeg: 23, armSwingDeg: 52, stanceFraction: 0.48, crouchDropM: 0.05, bobAmpM: 0.055, swayAmpM: 0.025, yawAmpDeg: 8.5, strideLength_m: 3.36, referenceSpeed_ms: 7.0 },
     { name: 'crouch_idle', duration: 2.40, loop: true, isIdle: false, walkRunBlend: 0, hipAmpDeg: 0, kneeStanceDeg: 58, kneeSwingDeg: 58, torsoPitchDeg: 16, armSwingDeg: 0, stanceFraction: 1, crouchDropM: 0.42, bobAmpM: 0.008, swayAmpM: 0.010, yawAmpDeg: 0, strideLength_m: 0, referenceSpeed_ms: 0 },
     { name: 'crouch_walk', duration: 1.10, loop: true, walkRunBlend: 0.15, hipAmpDeg: 20, kneeStanceDeg: 54, kneeSwingDeg: 74, torsoPitchDeg: 18, armSwingDeg: 14, stanceFraction: 0.68, crouchDropM: 0.38, bobAmpM: 0.020, swayAmpM: 0.016, yawAmpDeg: 3.0, strideLength_m: 1.92, referenceSpeed_ms: 1.75 },
     { name: 'strafe_l', duration: 0.68, loop: true, walkRunBlend: 0.25, hipAmpDeg: 14, kneeStanceDeg: 14, kneeSwingDeg: 52, torsoPitchDeg: 8, armSwingDeg: 14, stanceFraction: 0.58, crouchDropM: 0.04, bobAmpM: 0.028, swayAmpM: 0.025, yawAmpDeg: 2.0, strafeDir: 1, strideLength_m: 1.56, referenceSpeed_ms: 2.3 },

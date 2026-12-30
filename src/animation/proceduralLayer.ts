@@ -95,6 +95,8 @@ export class ProceduralLayer {
   private hitPitchVel = 0;
   private hitRoll = 0;
   private hitRollVel = 0;
+  private readonly baseScale = new THREE.Vector3(1, 1, 1);
+  private baseScaleCaptured = false;
 
   // Scratch quaternions & euler (zero GC)
   private readonly _e = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -192,21 +194,25 @@ export class ProceduralLayer {
       this.squashSign = -1;
     }
     if (bones.root) {
+      if (!this.baseScaleCaptured) {
+        this.baseScale.copy(bones.root.scale);
+        this.baseScaleCaptured = true;
+      }
       if (this.squashTimer > 0) {
         this.squashTimer = Math.max(0, this.squashTimer - dt);
         const p = this.squashTimer / 0.20;
         const amt = p * p * 0.045 * this.squashSign;
-        bones.root.scale.set(1 - amt * 0.5, 1 + amt, 1 - amt * 0.5);
+        bones.root.scale.set(
+          this.baseScale.x * (1 - amt * 0.5),
+          this.baseScale.y * (1 + amt),
+          this.baseScale.z * (1 - amt * 0.5),
+        );
       } else {
-        bones.root.scale.set(1, 1, 1);
+        bones.root.scale.copy(this.baseScale);
       }
     }
 
-    // 6) Idle weight shift (0.05Hz lateral hip sway, 1-2 cm in game units)
-    if (bones.pelvis && speedNorm < 0.15) {
-      const idleW = 1 - speedNorm / 0.15;
-      const shift = Math.sin(t * Math.PI * 2 * 0.05) * cfg.idleShiftUnits * idleW;
-      bones.pelvis.position.x += shift * 0.01;
-    }
+    // 6) Idle weight shift disabled (idle.json already carries subtle hip sway;
+    //    additive += on pelvis.position.x caused visible left-right drift after get_up).
   }
 }

@@ -162,32 +162,6 @@ const SHOT_PROFILES: Record<WeaponId, ShotProfile> = {
     echoFreq: 640,
     echoVol: 0.26,
   },
-  katana: {
-    duration: 0.22,
-    decay: 0.055,
-    startFreq: 3200,
-    endFreq: 680,
-    noiseVol: 0,
-    subStart: 100,
-    subEnd: 60,
-    subDur: 0.05,
-    subVol: 0,
-    bodyStart: 100,
-    bodyEnd: 60,
-    bodyDur: 0.05,
-    bodyVol: 0,
-    tailBoost: 0,
-    crackFreq: 1000,
-    crackQ: 1,
-    crackDur: 0.01,
-    crackVol: 0,
-    mechFreq: 1000,
-    mechDelay: 0,
-    mechVol: 0,
-    echoDur: 0.01,
-    echoFreq: 500,
-    echoVol: 0,
-  },
 };
 
 export class TrainingAudio {
@@ -350,32 +324,6 @@ export class TrainingAudio {
         g.connect(baseOut);
       }
       out = g;
-    }
-    if (weaponId === 'katana') {
-      const now = context.currentTime;
-      const dur = 0.22;
-      const buf = context.createBuffer(1, Math.ceil(context.sampleRate * dur), context.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) {
-        const t = i / d.length;
-        d[i] = (Math.random() * 2 - 1) * Math.sin(t * Math.PI) * Math.exp(-t * 2.8);
-      }
-      const src = context.createBufferSource();
-      src.buffer = buf;
-      const bp = context.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(900, now);
-      bp.frequency.exponentialRampToValueAtTime(3400, now + dur * 0.42);
-      bp.frequency.exponentialRampToValueAtTime(620, now + dur);
-      bp.Q.setValueAtTime(1.4, now);
-      const gain = context.createGain();
-      gain.gain.setValueAtTime(0.48, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-      src.connect(bp).connect(gain).connect(out);
-      src.start(now);
-      // Bright steel ring harmonic
-      this.metalClink(1600, 0.14, 0.09, 0.015);
-      return;
     }
     const now = context.currentTime;
     const p = SHOT_PROFILES[weaponId];
@@ -559,62 +507,9 @@ export class TrainingAudio {
     this.metalScrape(0.06, 2600, 0.08, 0.025);
   }
 
-  katanaDraw(): void {
-    const context = this.context;
-    const out = this.output;
-    if (!context || !out || this.muted) return;
-    const now = context.currentTime;
-
-    // Beat 1: Nukitsuke metallic unsheath scrape (0.04s)
-    this.metalScrape(0.32, 3200, 0.22, 0.04);
-
-    // Beat 2: Kaiten 360° wrist spin whoosh (0.38s)
-    const spinDur = 0.26;
-    const spinBuf = context.createBuffer(1, Math.ceil(context.sampleRate * spinDur), context.sampleRate);
-    const spinData = spinBuf.getChannelData(0);
-    for (let i = 0; i < spinData.length; i++) {
-      const t = i / spinData.length;
-      spinData[i] = (Math.random() * 2 - 1) * Math.sin(t * Math.PI);
-    }
-    const spinSrc = context.createBufferSource();
-    spinSrc.buffer = spinBuf;
-    const spinBp = context.createBiquadFilter();
-    spinBp.type = 'bandpass';
-    spinBp.frequency.setValueAtTime(700, now + 0.38);
-    spinBp.frequency.exponentialRampToValueAtTime(2600, now + 0.38 + spinDur * 0.48);
-    spinBp.frequency.exponentialRampToValueAtTime(900, now + 0.38 + spinDur);
-    spinBp.Q.setValueAtTime(1.8, now + 0.38);
-    const spinGain = context.createGain();
-    spinGain.gain.setValueAtTime(0.26, now + 0.38);
-    spinGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38 + spinDur);
-    spinSrc.connect(spinBp).connect(spinGain).connect(out);
-    spinSrc.start(now + 0.38);
-
-    // Beat 3: Chiburi whip flick steel ring (0.68s)
-    this.metalClink(1950, 0.18, 0.11, 0.68);
-
-    // Beat 4: Sheath lock-in click as it tucks to the left side (1.04s)
-    this.metalClink(1380, 0.055, 0.12, 1.04);
-    this.metalScrape(0.06, 2200, 0.09, 1.08);
-  }
-
-  katanaChargeReady(): void {
-    const context = this.context;
-    const out = this.output;
-    if (!context || !out || this.muted) return;
-    // Crisp high crystalline steel glint chime signaling 1s sword-qi charge complete
-    this.metalClink(1850, 0.14, 0.10, 0);
-    this.tone(2640, 0.18, 0.032, 0.03);
-    this.tone(3520, 0.16, 0.022, 0.06);
-  }
-
   // Weapon-specific procedural inspect foley synced to GUN_INSPECT_DURATIONS in src/main.ts.
   // Routed through a dedicated inspectBus so firing/scoping/reloading/switching cancels immediately.
   inspect(weaponId: WeaponId): void {
-    if (weaponId === 'katana') {
-      this.katanaDraw();
-      return;
-    }
     if (!this.context || !this.output || this.muted) return;
     if (this.context.state === 'suspended') void this.context.resume();
     const bus = this.newInspectBus();

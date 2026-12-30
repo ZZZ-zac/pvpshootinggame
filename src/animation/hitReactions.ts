@@ -13,6 +13,7 @@ export interface HitReactionConfig {
   lightThreshold: number;
   heavyThreshold: number;
   impulseDampK: number;
+  hitLightAmplitudeScale: number;
 }
 
 export const defaultHitReactionConfig = (): HitReactionConfig => ({
@@ -24,6 +25,7 @@ export const defaultHitReactionConfig = (): HitReactionConfig => ({
   lightThreshold: 1,
   heavyThreshold: 45,
   impulseDampK: 9.0,
+  hitLightAmplitudeScale: 0.6,
 });
 
 export interface HitEvent {
@@ -82,7 +84,7 @@ export class HitReactionSystem {
     if (Math.abs(localDirZ) >= Math.abs(localDirX)) {
       return localDirZ >= 0 ? 'hit_front' : 'hit_back';
     }
-    return localDirX >= 0 ? 'hit_right' : 'hit_left';
+    return localDirX >= 0 ? 'hit_left' : 'hit_right';
   }
 
   isCommitted(): boolean {
@@ -127,7 +129,12 @@ export class HitReactionSystem {
     this.impulseX = nx * meters * ASTERIA_SCALE;
     this.impulseZ = nz * meters * ASTERIA_SCALE;
 
-    const kickDeg = ev.kind === 'knockdown' ? 8.0 : ev.kind === 'heavy' ? 6.5 : 3.5;
+    const kickDeg =
+      ev.kind === 'knockdown'
+        ? 8.0
+        : ev.kind === 'heavy'
+          ? 6.5 * 0.65
+          : 3.5 * this.config.hitLightAmplitudeScale;
     const kickRad = (kickDeg * Math.PI) / 180;
     this.kickPitchRad = -nz * kickRad;
     this.kickRollRad = nx * kickRad;

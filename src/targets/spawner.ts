@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TARGET_MODES, type GameSettings } from '../config';
-import { Target } from './target';
+import { Target, type TargetRayHit } from './target';
 
 export class TargetSpawner {
   private targets: Target[] = [];
@@ -33,6 +33,26 @@ export class TargetSpawner {
     for (const target of this.targets) target.setTime(time, settings, renderOnly, camPos, camDir);
   }
 
+  /**
+   * Phase N1 static hitbox query across all alive visible targets.
+   * Returns the nearest hit { target, zone, part, distance, point } or null.
+   */
+  intersectRay(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): TargetRayHit | null {
+    let best: TargetRayHit | null = null;
+    let bestDist = maxDist;
+    for (let i = 0; i < this.targets.length; i++) {
+      const target = this.targets[i];
+      if (!target.alive || !target.group.visible) continue;
+      const hit = target.intersectRay(origin, dir, bestDist);
+      if (hit && hit.distance < bestDist) {
+        bestDist = hit.distance;
+        best = hit;
+      }
+    }
+    return best;
+  }
+
+  /** Retained for legacy callers expecting hitbox meshes (proxy meshes). */
   getHitboxMeshes(): THREE.Mesh[] {
     const meshes: THREE.Mesh[] = [];
     for (const target of this.targets) {
@@ -41,6 +61,10 @@ export class TargetSpawner {
       }
     }
     return meshes;
+  }
+
+  getTargetCount(): number {
+    return this.targets.length;
   }
 
   reset(): void {

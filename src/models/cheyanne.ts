@@ -52,7 +52,6 @@ const TP_WEAPON_OFFSETS: Record<WeaponId, { x: number; y: number; z: number; yaw
   m4a1: { x: 0.3, y: 0.8, z: -6.4, yaw: -0.08 },
   m4a4: { x: 0.3, y: 0.8, z: -6.2, yaw: -0.08 },
   deagle: { x: 0.2, y: 0.5, z: -4.2, yaw: -0.04 },
-  katana: { x: 0.2, y: 0.6, z: -2.2, yaw: -0.06 },
 };
 
 /** Per-weapon DigitRig finger curl offsets (FingerSurface_* pattern). */
@@ -62,7 +61,6 @@ const FINGER_SURFACE_OFFSETS: Record<WeaponId, { curlL: number; curlR: number; t
   m4a1: { curlL: 0.54, curlR: 0.66, thumb: 0.40 },
   m4a4: { curlL: 0.55, curlR: 0.67, thumb: 0.41 },
   deagle: { curlL: 0.48, curlR: 0.74, thumb: 0.38 },
-  katana: { curlL: 0.62, curlR: 0.78, thumb: 0.48 },
 };
 
 /** Separate idle vs moving spring profiles (Asteria_Hair_Idle / Asteria_Hair_Move). */
@@ -159,8 +157,6 @@ const rifleAccentMat = new THREE.MeshStandardMaterial({ color: 0x3b4248, roughne
 const awpOliveMat = new THREE.MeshStandardMaterial({ color: 0x4e5e41, roughness: 0.68, metalness: 0.12 });
 const akWoodMat = new THREE.MeshStandardMaterial({ color: 0x7c4d2b, roughness: 0.72, metalness: 0.08 });
 const chromeMat = new THREE.MeshStandardMaterial({ color: 0xcfd6dc, roughness: 0.25, metalness: 0.85 });
-const goldMat = new THREE.MeshStandardMaterial({ color: 0xc9a24b, roughness: 0.35, metalness: 0.75 });
-const bladeMat = new THREE.MeshStandardMaterial({ color: 0xdce4ec, roughness: 0.2, metalness: 0.9 });
 
 const addBox = (g: THREE.Group, w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material, rx = 0): THREE.Mesh => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -234,18 +230,12 @@ const createTpvWeapons = (): Record<WeaponId, THREE.Group> => {
   addBox(deagle, 1.8, 1.5, 9.5, 0, 0.8, -5.0, rifleDarkMat);
   addBox(deagle, 1.6, 5.2, 3.0, 0, -1.8, -0.5, rifleDarkMat, 0.34);
 
-  const katana = new THREE.Group();
-  addBox(katana, 0.9, 1.2, 11.0, 0, 0.2, 4.0, rifleDarkMat);
-  addCyl(katana, 2.0, 2.0, 0.5, 0, 0.2, -1.8, goldMat, 10);
-  addBox(katana, 0.4, 1.35, 32.0, 0, 0.2, -18.0, bladeMat);
-
   return {
     awp: finalizeWeaponMesh(awp),
     ak47: finalizeWeaponMesh(ak47),
     m4a1: finalizeWeaponMesh(m4a1),
     m4a4: finalizeWeaponMesh(m4a4),
     deagle: finalizeWeaponMesh(deagle),
-    katana: finalizeWeaponMesh(katana),
   };
 };
 
@@ -655,8 +645,7 @@ export const instantiateCheyanne = (): CheyanneInstance | null => {
 
     const isPistol = activeWeaponId === 'deagle';
     const isSniper = activeWeaponId === 'awp';
-    const isKatana = activeWeaponId === 'katana';
-    const tacticalStance = holdingGun || isKatana;
+    const tacticalStance = holdingGun;
     const fireKick = clamp(pose.fireKick ?? 0, 0, 1);
     const reloadP = clamp(pose.reloadProgress ?? 0, 0, 1);
 
@@ -1022,69 +1011,71 @@ export const instantiateCheyanne = (): CheyanneInstance | null => {
     const movingBlend = smoothstep(0.05, 0.75, mRaw);
     const hairStiff = HAIR_IDLE_SPRING.stiffness + (HAIR_MOVE_SPRING.stiffness - HAIR_IDLE_SPRING.stiffness) * movingBlend;
     const hairDamp = HAIR_IDLE_SPRING.damping + (HAIR_MOVE_SPRING.damping - HAIR_IDLE_SPRING.damping) * movingBlend;
-    const drag = fwd * (0.10 + 0.18 * runBlend) * walkWeight + Math.max(0, -airArc) * 0.22 * smoothAir;
-    const breeze = Math.sin(pose.time * 0.0018 + phaseOffset) * 0.036;
-    const bounce = Math.sin(internalPhase * 2 - 0.7) * (0.04 + 0.04 * runBlend) * walkWeight;
-    const turnSway = clamp(smoothTurnAll * 0.05, -0.20, 0.20);
+    const drag = fwd * (0.055 + 0.095 * runBlend) * walkWeight + Math.max(0, -airArc) * 0.12 * smoothAir;
+    const breeze = Math.sin(pose.time * 0.0018 + phaseOffset) * 0.018;
+    const bounce = Math.sin(internalPhase * 2 - 0.7) * (0.022 + 0.022 * runBlend) * walkWeight;
+    const turnSway = clamp(smoothTurnAll * 0.028, -0.11, 0.11);
 
-    // Hair chains
+    // Hair chains (unrotated model space +X left, +Y up, +Z forward: +rx swings hanging tip -Z = BACKWARD behind character)
     for (let i = 0; i < f.hairBack.length; i++) {
-      const wave = Math.sin(pose.time * 0.0021 - i * 0.45 + phaseOffset) * (0.024 + 0.024 * walkWeight);
-      const tX = -(drag + bounce) * (0.44 + (i % 4) * 0.08) + wave + breeze;
-      const tZ = turnSway * (0.55 + (i % 3) * 0.12);
+      const wave = Math.sin(pose.time * 0.0021 - i * 0.45 + phaseOffset) * (0.014 + 0.014 * walkWeight);
+      const tX = (drag + bounce) * (0.36 + (i % 4) * 0.06) + wave + breeze;
+      const tZ = turnSway * (0.45 + (i % 3) * 0.10);
       stepSpring(hairBackSprings[i], tX, tZ, hairStiff, hairDamp, dt);
-      applyModelDelta(f.hairBack[i], clamp(hairBackSprings[i].rx, -0.48, 0.25), 0, clamp(hairBackSprings[i].rz, -0.26, 0.26));
+      applyModelDelta(f.hairBack[i], clamp(hairBackSprings[i].rx, -0.16, 0.28), 0, clamp(hairBackSprings[i].rz, -0.16, 0.16));
     }
     for (let i = 0; i < f.hairSideL.length; i++) {
-      stepSpring(hairSideLSprings[i], -drag * 0.35 + breeze * 0.6, breeze * 0.45 - turnSway * 0.3, hairStiff, hairDamp, dt);
-      applyModelDelta(f.hairSideL[i], clamp(hairSideLSprings[i].rx, -0.35, 0.22), 0, clamp(hairSideLSprings[i].rz, -0.22, 0.22));
+      stepSpring(hairSideLSprings[i], drag * 0.28 + breeze * 0.5, breeze * 0.35 - turnSway * 0.25, hairStiff, hairDamp, dt);
+      applyModelDelta(f.hairSideL[i], clamp(hairSideLSprings[i].rx, -0.14, 0.22), 0, clamp(hairSideLSprings[i].rz, -0.14, 0.14));
     }
     for (let i = 0; i < f.hairSideR.length; i++) {
-      stepSpring(hairSideRSprings[i], -drag * 0.35 + breeze * 0.6, -breeze * 0.45 - turnSway * 0.3, hairStiff, hairDamp, dt);
-      applyModelDelta(f.hairSideR[i], clamp(hairSideRSprings[i].rx, -0.35, 0.22), 0, clamp(hairSideRSprings[i].rz, -0.22, 0.22));
+      stepSpring(hairSideRSprings[i], drag * 0.28 + breeze * 0.5, -breeze * 0.35 - turnSway * 0.25, hairStiff, hairDamp, dt);
+      applyModelDelta(f.hairSideR[i], clamp(hairSideRSprings[i].rx, -0.14, 0.22), 0, clamp(hairSideRSprings[i].rz, -0.14, 0.14));
     }
     for (let i = 0; i < f.bangs.length; i++) {
-      const wave = Math.sin(pose.time * 0.0024 + i * 0.7 + phaseOffset) * 0.018;
-      stepSpring(bangsSprings[i], -bounce * 0.55 + pose.landDip * 0.12 + wave, turnSway * 0.25, CLOTH_SPRING.stiffness, CLOTH_SPRING.damping, dt);
-      applyModelDelta(f.bangs[i], clamp(bangsSprings[i].rx, -0.22, 0.18), 0, clamp(bangsSprings[i].rz, -0.15, 0.15));
+      const wave = Math.sin(pose.time * 0.0024 + i * 0.7 + phaseOffset) * 0.012;
+      stepSpring(bangsSprings[i], -bounce * 0.45 + pose.landDip * 0.09 + wave, turnSway * 0.2, CLOTH_SPRING.stiffness, CLOTH_SPRING.damping, dt);
+      applyModelDelta(f.bangs[i], clamp(bangsSprings[i].rx, -0.14, 0.12), 0, clamp(bangsSprings[i].rz, -0.10, 0.10));
     }
 
     // CR_SkirtContact + CR_HemFloor clamps
-    const legPushL = Math.max(0, -s.thighLX) * 0.30 + crouch * 0.20;
-    const legPushR = Math.max(0, -s.thighRX) * 0.30 + crouch * 0.20;
-    const floorMaxDrop = crouch > 0.2 ? 0.10 : 0.24;
+    const legPushL = Math.max(0, -s.thighLX) * 0.20 + crouch * 0.14;
+    const legPushR = Math.max(0, -s.thighRX) * 0.20 + crouch * 0.14;
+    const floorMaxDrop = crouch > 0.2 ? 0.08 : 0.16;
+    // Lateral air drag in model space: +str (strafing right) -> +rz swings tip +X (model) = LEFT (char), trailing opposite travel
+    const strafeDrag = str * (0.07 + 0.07 * runBlend) * walkWeight;
 
-    // CapeL / CapeR (18 bones)
+    // CapeL / CapeR scarf tails (18 bones: +rx trails BACKWARD on W, -rx trails FORWARD on S)
     for (let i = 0; i < f.capeL.length; i++) {
-      const chainScale = 0.35 + (i / Math.max(1, f.capeL.length - 1)) * 0.65;
-      const tX = -(drag + bounce) * (0.48 + chainScale * 0.35) - legPushL * 0.36;
-      const tZ = (breeze * 0.75 + walkWeight * 0.065 + legPushL * 0.48) * chainScale - turnSway * 0.36;
+      const chainScale = 0.28 + (i / Math.max(1, f.capeL.length - 1)) * 0.48;
+      const tX = (drag + bounce) * (0.38 + chainScale * 0.28) + legPushL * 0.25;
+      const tZ = (breeze * 0.6 + walkWeight * 0.035 + legPushL * 0.30 + strafeDrag) * chainScale - turnSway * 0.28;
       stepSpring(capeLSprings[i], tX, tZ, CAPE_SPRING.stiffness, CAPE_SPRING.damping, dt);
-      applyModelDelta(f.capeL[i], clamp(capeLSprings[i].rx, -0.68, floorMaxDrop), 0, clamp(capeLSprings[i].rz, -0.18, 0.55));
+      applyModelDelta(f.capeL[i], clamp(capeLSprings[i].rx, -floorMaxDrop, 0.34), 0, clamp(capeLSprings[i].rz, -0.28, 0.28));
     }
     for (let i = 0; i < f.capeR.length; i++) {
-      const chainScale = 0.35 + (i / Math.max(1, f.capeR.length - 1)) * 0.65;
-      const tX = -(drag + bounce) * (0.48 + chainScale * 0.35) - legPushR * 0.36;
-      const tZ = (-breeze * 0.75 - walkWeight * 0.065 - legPushR * 0.48) * chainScale - turnSway * 0.36;
+      const chainScale = 0.28 + (i / Math.max(1, f.capeR.length - 1)) * 0.48;
+      const tX = (drag + bounce) * (0.38 + chainScale * 0.28) + legPushR * 0.25;
+      const tZ = (-breeze * 0.6 - walkWeight * 0.035 - legPushR * 0.30 + strafeDrag) * chainScale - turnSway * 0.28;
       stepSpring(capeRSprings[i], tX, tZ, CAPE_SPRING.stiffness, CAPE_SPRING.damping, dt);
-      applyModelDelta(f.capeR[i], clamp(capeRSprings[i].rx, -0.68, floorMaxDrop), 0, clamp(capeRSprings[i].rz, -0.55, 0.18));
+      applyModelDelta(f.capeR[i], clamp(capeRSprings[i].rx, -floorMaxDrop, 0.34), 0, clamp(capeRSprings[i].rz, -0.28, 0.28));
     }
 
     // Pifeng winter cloak roots (4 bones)
     for (let i = 0; i < f.pifengRoots.length; i++) {
       const sign = i === 0 ? 1 : i === 1 ? -1 : 0;
-      stepSpring(pifengSprings[i], -(drag + bounce) * 0.55, sign * (0.08 * walkWeight + breeze * 0.6) - turnSway * 0.35, CAPE_SPRING.stiffness, CAPE_SPRING.damping, dt);
-      applyModelDelta(f.pifengRoots[i], clamp(pifengSprings[i].rx, -0.45, floorMaxDrop), 0, clamp(pifengSprings[i].rz, -0.35, 0.35));
+      stepSpring(pifengSprings[i], (drag + bounce) * 0.40, sign * (0.05 * walkWeight + breeze * 0.45) + strafeDrag * 0.55 - turnSway * 0.25, CAPE_SPRING.stiffness, CAPE_SPRING.damping, dt);
+      applyModelDelta(f.pifengRoots[i], clamp(pifengSprings[i].rx, -floorMaxDrop, 0.26), 0, clamp(pifengSprings[i].rz, -0.20, 0.20));
     }
 
     // Collar / scarf roots (5 bones) & ribbon tape (1 bone)
     for (let i = 0; i < f.collarRoots.length; i++) {
-      stepSpring(collarSprings[i], -bounce * 0.45 + breeze * 0.5, turnSway * 0.25, CLOTH_SPRING.stiffness, CLOTH_SPRING.damping, dt);
-      applyModelDelta(f.collarRoots[i], clamp(collarSprings[i].rx, -0.24, 0.18), 0, clamp(collarSprings[i].rz, -0.18, 0.18));
+      stepSpring(collarSprings[i], -bounce * 0.35 + breeze * 0.4, turnSway * 0.2, CLOTH_SPRING.stiffness, CLOTH_SPRING.damping, dt);
+      applyModelDelta(f.collarRoots[i], clamp(collarSprings[i].rx, -0.15, 0.12), 0, clamp(collarSprings[i].rz, -0.12, 0.12));
     }
     for (let i = 0; i < f.tapeRoots.length; i++) {
-      stepSpring(tapeSprings[i], -(drag + bounce) * 0.65 + breeze * 0.9, turnSway * 0.45, HAIR_IDLE_SPRING.stiffness, HAIR_IDLE_SPRING.damping, dt);
-      applyModelDelta(f.tapeRoots[i], clamp(tapeSprings[i].rx, -0.48, 0.24), 0, clamp(tapeSprings[i].rz, -0.32, 0.32));
+      stepSpring(tapeSprings[i], (drag + bounce) * 0.45 + breeze * 0.65, strafeDrag * 0.75 + turnSway * 0.3, HAIR_IDLE_SPRING.stiffness, HAIR_IDLE_SPRING.damping, dt);
+      applyModelDelta(f.tapeRoots[i], clamp(tapeSprings[i].rx, -0.16, 0.28), 0, clamp(tapeSprings[i].rz, -0.20, 0.20));
     }
 
     // Skirt_0_0..17 radial flare + thigh contact push + floor clamp (CR_SkirtContact / CR_HemFloor)
@@ -1138,7 +1129,7 @@ export const instantiateCheyanne = (): CheyanneInstance | null => {
     // Bob & floor-grounded crouch drop
     const bobAmp = (1.1 + 1.4 * runBlend) * walkWeight;
     const smoothBob = Math.sin(internalPhase * 2 - 0.55) * bobAmp;
-    const lateralShift = cosL * (0.85 + 0.35 * runBlend) * walkWeight + idleShift * 0.65;
+    const lateralShift = cosL * (0.85 + 0.35 * runBlend) * walkWeight;
     const crouchDrop = crouch * 11.2 + (tacticalStance ? 1.5 * (1 - crouch) * groundWeight : 0);
     s.bobY = damp(s.bobY, smoothBob - pose.landDip * 4.8 - crouchDrop, 15, dt);
     s.shiftX = damp(s.shiftX, lateralShift, 11, dt);
@@ -1146,7 +1137,7 @@ export const instantiateCheyanne = (): CheyanneInstance | null => {
     cloned.position.x = s.shiftX;
 
     // Position third-person weapon cleanly using BP_PlayerTPWeaponOffset table
-    rifle.visible = holdingGun || isKatana;
+    rifle.visible = holdingGun;
     if (rifle.visible && bones.handR) {
       for (const [id, mesh] of Object.entries(tpvWeapons)) {
         mesh.visible = id === activeWeaponId;

@@ -1,5 +1,5 @@
 /**
- * Final 42-clip contract, state priorities, transition timings, bone map,
+ * Final 34-clip contract, state priorities, transition timings, bone map,
  * and 36-primary / 358-secondary spring-bone grouping for Asteria Winter.
  *
  * Units: CS2/Hammer game units (u). ASTERIA_SCALE = 40 is applied ONCE on load
@@ -10,7 +10,7 @@ export const ASTERIA_SCALE = 40;
 export const MAX_ANIM_DELTA = 1 / 30;
 export const METERS_TO_UNITS = ASTERIA_SCALE;
 
-export type ClipGroup = 'locomotion' | 'hit' | 'sniper' | 'rifle' | 'katana';
+export type ClipGroup = 'locomotion' | 'hit' | 'sniper' | 'rifle';
 export type ClipLayer = 'lower-body' | 'upper-body-additive' | 'full-body';
 export type ClipSource = 'procedural' | 'manual';
 
@@ -62,15 +62,6 @@ export const CLIP_CONTRACT: readonly ClipContractEntry[] = [
   { name: 'rifle_fire', group: 'rifle', source: 'manual', layer: 'upper-body-additive', loop: false, duration: 0.14 },
   { name: 'rifle_reload', group: 'rifle', source: 'manual', layer: 'upper-body-additive', loop: false, duration: 2.43 },
   { name: 'rifle_unequip', group: 'rifle', source: 'manual', layer: 'upper-body-additive', loop: false, duration: 0.28 },
-  // katana (8, upper-body-additive unless noted, manual)
-  { name: 'katana_equip', group: 'katana', source: 'manual', layer: 'upper-body-additive', loop: false, duration: 1.25 },
-  { name: 'katana_guard', group: 'katana', source: 'manual', layer: 'upper-body-additive', loop: true, duration: 2.00 },
-  { name: 'katana_swing_l', group: 'katana', source: 'manual', layer: 'upper-body-additive', loop: false, duration: 0.38 },
-  { name: 'katana_swing_r', group: 'katana', source: 'manual', layer: 'upper-body-additive', loop: false, duration: 0.38 },
-  { name: 'katana_heavy', group: 'katana', source: 'manual', layer: 'full-body', loop: false, duration: 0.62 },
-  { name: 'katana_block', group: 'katana', source: 'manual', layer: 'upper-body-additive', loop: true, duration: 0.20 },
-  { name: 'katana_block_hit', group: 'katana', source: 'manual', layer: 'upper-body-additive', loop: false, duration: 0.24 },
-  { name: 'katana_unequip', group: 'katana', source: 'manual', layer: 'upper-body-additive', loop: false, duration: 0.30 },
 ] as const;
 
 export const CLIP_CONTRACT_MAP: ReadonlyMap<string, ClipContractEntry> = new Map(

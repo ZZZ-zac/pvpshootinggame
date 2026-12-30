@@ -1,0 +1,413 @@
+{
+  "version": "1.0.0",
+  "skeleton": "public/models/asteria_winter.glb",
+  "units": "meters",
+  "fps": 30,
+  "allowedAdditiveBones": [
+    "spine_01",
+    "spine_02",
+    "neck_01",
+    "head",
+    "clavicle_l",
+    "upperarm_l",
+    "lowerarm_l",
+    "hand_l",
+    "clavicle_r",
+    "upperarm_r",
+    "lowerarm_r",
+    "hand_r"
+  ],
+  "forbiddenAdditiveBones": [
+    "root",
+    "pelvis",
+    "thigh_l",
+    "calf_l",
+    "foot_l",
+    "ball_l",
+    "thigh_r",
+    "calf_r",
+    "foot_r",
+    "ball_r",
+    "dao_L01",
+    "dao_L02"
+  ],
+  "poses": {
+    "idle_neutral": {
+      "spine": { "spine_01": [0, 0, 0], "spine_02": [0, 0, 0], "neck_01": [0, 0, 0], "head": [0, 0, 0] },
+      "clavicle_l": [0, 0, 0],
+      "clavicle_r": [0, 0, 0],
+      "hand_l": { "pos": [0.2386, 0.9609, 0.0207], "elbowPole": [0.35, 1.18, -0.18], "wristDeg": [0, 0, 0] },
+      "hand_r": { "pos": [-0.2388, 0.9617, 0.0266], "elbowPole": [-0.35, 1.18, -0.18], "wristDeg": [0, 0, 0] }
+    },
+    "rifle_low_ready": {
+      "spine": { "spine_01": [4, -8, 0], "spine_02": [6, -12, 0], "neck_01": [-4, 10, 0], "head": [-4, 10, 0] },
+      "clavicle_l": [2, 6, 0],
+      "clavicle_r": [-2, -4, 0],
+      "hand_l": { "pos": [0.04, 1.14, 0.37], "elbowPole": [0.32, 1.15, 0.08], "wristDeg": [12, 18, 10] },
+      "hand_r": { "pos": [-0.15, 1.19, 0.20], "elbowPole": [-0.34, 1.15, -0.02], "wristDeg": [18, -6, -8] }
+    },
+    "rifle_idle": {
+      "spine": { "spine_01": [2, -10, 0], "spine_02": [4, -14, 0], "neck_01": [-2, 12, 0], "head": [-3, 12, 0] },
+      "clavicle_l": [3, 8, 0],
+      "clavicle_r": [-3, -4, 0],
+      "hand_l": { "pos": [0.02, 1.26, 0.41], "elbowPole": [0.30, 1.18, 0.12], "wristDeg": [6, 22, 12] },
+      "hand_r": { "pos": [-0.14, 1.24, 0.21], "elbowPole": [-0.36, 1.18, 0.00], "wristDeg": [10, -8, -8] }
+    },
+    "rifle_ads": {
+      "spine": { "spine_01": [4, -14, 2], "spine_02": [7, -18, 2], "neck_01": [-5, 16, -2], "head": [-4, 16, -4] },
+      "clavicle_l": [4, 10, 0],
+      "clavicle_r": [-4, -6, 2],
+      "hand_l": { "pos": [-0.01, 1.44, 0.43], "elbowPole": [0.28, 1.24, 0.16], "wristDeg": [4, 24, 14] },
+      "hand_r": { "pos": [-0.10, 1.43, 0.17], "elbowPole": [-0.34, 1.28, 0.02], "wristDeg": [6, -6, -10] }
+    },
+    "rifle_fire_kick": {
+      "spine": { "spine_01": [0, -14, 2], "spine_02": [2, -18, 2], "neck_01": [-3, 16, -2], "head": [-6, 16, -4] },
+      "clavicle_l": [3, 10, 0],
+      "clavicle_r": [-6, -6, 2],
+      "hand_l": { "pos": [-0.01, 1.47, 0.40], "elbowPole": [0.28, 1.26, 0.14], "wristDeg": [-6, 24, 14] },
+      "hand_r": { "pos": [-0.10, 1.46, 0.14], "elbowPole": [-0.34, 1.30, -0.02], "wristDeg": [-8, -6, -10] }
+    },
+    "rifle_reload_mag_out": {
+      "spine": { "spine_01": [5, -10, 0], "spine_02": [8, -12, 2], "neck_01": [6, 10, 0], "head": [8, 10, 0] },
+      "clavicle_l": [2, 6, 0],
+      "clavicle_r": [-2, -4, 0],
+      "hand_l": { "pos": [0.06, 1.15, 0.30], "elbowPole": [0.30, 1.12, 0.05], "wristDeg": [20, 10, 15] },
+      "hand_r": { "pos": [-0.14, 1.26, 0.22], "elbowPole": [-0.36, 1.18, 0.02], "wristDeg": [14, -8, -16] }
+    },
+    "rifle_reload_pouch": {
+      "spine": { "spine_01": [6, -6, 2], "spine_02": [8, -8, 2], "neck_01": [8, 6, 0], "head": [10, 6, 0] },
+      "clavicle_l": [0, 4, 0],
+      "clavicle_r": [-2, -4, 0],
+      "hand_l": { "pos": [0.16, 1.00, 0.14], "elbowPole": [0.36, 1.16, -0.10], "wristDeg": [10, 0, 20] },
+      "hand_r": { "pos": [-0.14, 1.26, 0.22], "elbowPole": [-0.36, 1.18, 0.02], "wristDeg": [14, -8, -16] }
+    },
+    "rifle_reload_slap": {
+      "spine": { "spine_01": [4, -10, 0], "spine_02": [6, -14, 0], "neck_01": [2, 12, 0], "head": [2, 12, 0] },
+      "clavicle_l": [3, 8, 0],
+      "clavicle_r": [-3, -4, 0],
+      "hand_l": { "pos": [-0.04, 1.32, 0.30], "elbowPole": [0.28, 1.18, 0.08], "wristDeg": [8, 16, 18] },
+      "hand_r": { "pos": [-0.14, 1.25, 0.22], "elbowPole": [-0.36, 1.18, 0.02], "wristDeg": [12, -8, -10] }
+    },
+    "rifle_holster": {
+      "spine": { "spine_01": [2, 6, 0], "spine_02": [4, 10, 0], "neck_01": [-2, -6, 0], "head": [-2, -6, 0] },
+      "clavicle_l": [0, 2, 0],
+      "clavicle_r": [-2, -10, 0],
+      "hand_l": { "pos": [0.22, 1.02, 0.12], "elbowPole": [0.36, 1.18, -0.14], "wristDeg": [6, 0, 0] },
+      "hand_r": { "pos": [-0.22, 1.38, -0.06], "elbowPole": [-0.38, 1.24, -0.22], "wristDeg": [-24, -16, -20] }
+    },
+    "sniper_low_ready": {
+      "spine": { "spine_01": [4, -12, 0], "spine_02": [6, -16, 0], "neck_01": [-4, 14, 0], "head": [-4, 14, 0] },
+      "clavicle_l": [2, 8, 0],
+      "clavicle_r": [-3, -6, 0],
+      "hand_l": { "pos": [0.05, 1.17, 0.39], "elbowPole": [0.34, 1.16, 0.08], "wristDeg": [10, 20, 10] },
+      "hand_r": { "pos": [-0.18, 1.15, 0.13], "elbowPole": [-0.36, 1.16, -0.08], "wristDeg": [14, -8, -8] }
+    },
+    "sniper_idle": {
+      "spine": { "spine_01": [3, -14, 0], "spine_02": [5, -18, 0], "neck_01": [-3, 16, 0], "head": [-3, 16, 0] },
+      "clavicle_l": [4, 10, 0],
+      "clavicle_r": [-4, -6, 0],
+      "hand_l": { "pos": [0.04, 1.28, 0.43], "elbowPole": [0.32, 1.20, 0.12], "wristDeg": [6, 22, 12] },
+      "hand_r": { "pos": [-0.16, 1.22, 0.15], "elbowPole": [-0.36, 1.18, -0.06], "wristDeg": [10, -8, -8] }
+    },
+    "sniper_ads": {
+      "spine": { "spine_01": [4, -16, 2], "spine_02": [7, -22, 2], "neck_01": [-5, 20, -2], "head": [-4, 20, -5] },
+      "clavicle_l": [5, 12, 0],
+      "clavicle_r": [-4, -8, 2],
+      "hand_l": { "pos": [-0.01, 1.45, 0.44], "elbowPole": [0.30, 1.26, 0.16], "wristDeg": [4, 26, 14] },
+      "hand_r": { "pos": [-0.12, 1.43, 0.13], "elbowPole": [-0.35, 1.28, -0.04], "wristDeg": [6, -6, -12] }
+    },
+    "sniper_fire_kick": {
+      "spine": { "spine_01": [-2, -16, 2], "spine_02": [-2, -22, 2], "neck_01": [-4, 20, -2], "head": [-10, 20, -5] },
+      "clavicle_l": [4, 12, 0],
+      "clavicle_r": [-8, -8, 2],
+      "hand_l": { "pos": [-0.01, 1.50, 0.39], "elbowPole": [0.30, 1.30, 0.14], "wristDeg": [-12, 26, 14] },
+      "hand_r": { "pos": [-0.13, 1.48, 0.08], "elbowPole": [-0.36, 1.32, -0.08], "wristDeg": [-14, -6, -12] }
+    },
+    "sniper_bolt_up": {
+      "spine": { "spine_01": [4, -14, 2], "spine_02": [6, -18, 2], "neck_01": [-4, 16, -2], "head": [-2, 16, -4] },
+      "clavicle_l": [4, 10, 0],
+      "clavicle_r": [-2, -6, 0],
+      "hand_l": { "pos": [0.02, 1.30, 0.42], "elbowPole": [0.32, 1.20, 0.12], "wristDeg": [6, 22, 12] },
+      "hand_r": { "pos": [-0.08, 1.44, 0.24], "elbowPole": [-0.36, 1.32, 0.06], "wristDeg": [-18, -16, -18] }
+    },
+    "sniper_bolt_back": {
+      "spine": { "spine_01": [3, -12, 2], "spine_02": [5, -16, 2], "neck_01": [-3, 14, -2], "head": [-1, 14, -4] },
+      "clavicle_l": [4, 10, 0],
+      "clavicle_r": [-4, -6, 0],
+      "hand_l": { "pos": [0.02, 1.30, 0.42], "elbowPole": [0.32, 1.20, 0.12], "wristDeg": [6, 22, 12] },
+      "hand_r": { "pos": [-0.14, 1.42, 0.12], "elbowPole": [-0.36, 1.28, -0.08], "wristDeg": [-14, -12, -14] }
+    },
+    "sniper_reload_mag_out": {
+      "spine": { "spine_01": [6, -12, 0], "spine_02": [8, -16, 2], "neck_01": [6, 12, 0], "head": [8, 12, 0] },
+      "clavicle_l": [2, 8, 0],
+      "clavicle_r": [-3, -6, 0],
+      "hand_l": { "pos": [0.05, 1.14, 0.30], "elbowPole": [0.30, 1.12, 0.04], "wristDeg": [18, 10, 16] },
+      "hand_r": { "pos": [-0.16, 1.24, 0.16], "elbowPole": [-0.36, 1.18, -0.04], "wristDeg": [12, -8, -14] }
+    },
+    "sniper_reload_pouch": {
+      "spine": { "spine_01": [7, -6, 2], "spine_02": [9, -10, 2], "neck_01": [8, 8, 0], "head": [10, 8, 0] },
+      "clavicle_l": [0, 4, 0],
+      "clavicle_r": [-3, -6, 0],
+      "hand_l": { "pos": [0.17, 1.00, 0.13], "elbowPole": [0.36, 1.16, -0.10], "wristDeg": [10, 0, 20] },
+      "hand_r": { "pos": [-0.16, 1.24, 0.16], "elbowPole": [-0.36, 1.18, -0.04], "wristDeg": [12, -8, -14] }
+    },
+    "sniper_holster": {
+      "spine": { "spine_01": [2, 8, 0], "spine_02": [4, 12, 0], "neck_01": [-2, -8, 0], "head": [-2, -8, 0] },
+      "clavicle_l": [0, 2, 0],
+      "clavicle_r": [-4, -12, 0],
+      "hand_l": { "pos": [0.22, 1.00, 0.08], "elbowPole": [0.36, 1.18, -0.16], "wristDeg": [4, 0, 0] },
+      "hand_r": { "pos": [-0.20, 1.46, -0.10], "elbowPole": [-0.38, 1.32, -0.24], "wristDeg": [-32, -16, -24] }
+    },
+    "katana_sheath_reach": {
+      "spine": { "spine_01": [4, 12, 0], "spine_02": [6, 18, 0], "neck_01": [-2, -14, 0], "head": [-2, -14, 0] },
+      "clavicle_l": [2, 4, 0],
+      "clavicle_r": [4, 10, 0],
+      "hand_l": { "pos": [0.18, 1.02, 0.04], "elbowPole": [0.34, 1.16, -0.16], "wristDeg": [12, 12, 0] },
+      "hand_r": { "pos": [0.12, 1.08, 0.18], "elbowPole": [-0.28, 1.16, 0.10], "wristDeg": [20, 24, -10] }
+    },
+    "katana_guard": {
+      "spine": { "spine_01": [5, -10, 0], "spine_02": [8, -14, 0], "neck_01": [-4, 12, 0], "head": [-4, 12, 0] },
+      "clavicle_l": [4, 8, 0],
+      "clavicle_r": [4, -4, 0],
+      "hand_l": { "pos": [0.02, 1.27, 0.30], "elbowPole": [0.30, 1.16, 0.08], "wristDeg": [8, 18, 10] },
+      "hand_r": { "pos": [-0.04, 1.31, 0.34], "elbowPole": [-0.32, 1.18, 0.12], "wristDeg": [8, -12, -8] }
+    },
+    "katana_windup_l": {
+      "spine": { "spine_01": [4, 22, 0], "spine_02": [6, 30, 0], "neck_01": [-4, -22, 0], "head": [-4, -24, 0] },
+      "clavicle_l": [4, 10, 0],
+      "clavicle_r": [4, 8, 0],
+      "hand_l": { "pos": [0.24, 1.48, 0.16], "elbowPole": [0.40, 1.26, -0.02], "wristDeg": [-10, 28, 12] },
+      "hand_r": { "pos": [0.18, 1.52, 0.20], "elbowPole": [-0.24, 1.34, 0.14], "wristDeg": [-10, 22, -10] }
+    },
+    "katana_follow_l": {
+      "spine": { "spine_01": [8, -28, 0], "spine_02": [10, -36, 0], "neck_01": [-6, 28, 0], "head": [-6, 28, 0] },
+      "clavicle_l": [4, -6, 0],
+      "clavicle_r": [-4, -12, 0],
+      "hand_l": { "pos": [-0.20, 1.12, 0.22], "elbowPole": [0.22, 1.16, 0.14], "wristDeg": [24, -24, 16] },
+      "hand_r": { "pos": [-0.26, 1.16, 0.26], "elbowPole": [-0.42, 1.18, -0.02], "wristDeg": [22, -30, -14] }
+    },
+    "katana_windup_r": {
+      "spine": { "spine_01": [4, -24, 0], "spine_02": [6, -32, 0], "neck_01": [-4, 24, 0], "head": [-4, 26, 0] },
+      "clavicle_l": [4, -8, 0],
+      "clavicle_r": [4, -10, 0],
+      "hand_l": { "pos": [-0.18, 1.48, 0.18], "elbowPole": [0.22, 1.32, 0.14], "wristDeg": [-12, -24, 10] },
+      "hand_r": { "pos": [-0.24, 1.52, 0.22], "elbowPole": [-0.40, 1.28, -0.02], "wristDeg": [-12, -28, -12] }
+    },
+    "katana_follow_r": {
+      "spine": { "spine_01": [8, 24, 0], "spine_02": [10, 32, 0], "neck_01": [-6, -24, 0], "head": [-6, -24, 0] },
+      "clavicle_l": [-2, 12, 0],
+      "clavicle_r": [4, 8, 0],
+      "hand_l": { "pos": [0.24, 1.14, 0.22], "elbowPole": [0.40, 1.18, -0.02], "wristDeg": [24, 28, 12] },
+      "hand_r": { "pos": [0.18, 1.18, 0.26], "elbowPole": [-0.22, 1.16, 0.14], "wristDeg": [22, 24, -12] }
+    },
+    "katana_block": {
+      "spine": { "spine_01": [4, -8, 0], "spine_02": [6, -12, 0], "neck_01": [-4, 10, 0], "head": [-4, 10, 0] },
+      "clavicle_l": [6, 10, 0],
+      "clavicle_r": [6, -6, 0],
+      "hand_l": { "pos": [0.03, 1.42, 0.32], "elbowPole": [0.30, 1.24, 0.14], "wristDeg": [-16, 20, 14] },
+      "hand_r": { "pos": [-0.03, 1.46, 0.36], "elbowPole": [-0.32, 1.26, 0.14], "wristDeg": [-16, -18, -12] }
+    },
+    "katana_block_recoil": {
+      "spine": { "spine_01": [-6, -8, 0], "spine_02": [-8, -12, 0], "neck_01": [4, 10, 0], "head": [4, 10, 0] },
+      "clavicle_l": [4, 10, 0],
+      "clavicle_r": [4, -6, 0],
+      "hand_l": { "pos": [0.03, 1.46, 0.22], "elbowPole": [0.32, 1.26, 0.04], "wristDeg": [-28, 20, 14] },
+      "hand_r": { "pos": [-0.03, 1.50, 0.26], "elbowPole": [-0.34, 1.28, 0.04], "wristDeg": [-28, -18, -12] }
+    },
+    "katana_unequip": {
+      "spine": { "spine_01": [4, 10, 0], "spine_02": [6, 14, 0], "neck_01": [-2, -10, 0], "head": [-2, -10, 0] },
+      "clavicle_l": [0, 4, 0],
+      "clavicle_r": [2, 8, 0],
+      "hand_l": { "pos": [0.18, 1.00, 0.04], "elbowPole": [0.34, 1.16, -0.16], "wristDeg": [10, 8, 0] },
+      "hand_r": { "pos": [0.10, 1.08, 0.18], "elbowPole": [-0.28, 1.16, 0.10], "wristDeg": [16, 20, -10] }
+    }
+  },
+  "clips": [
+    {
+      "name": "rifle_equip", "group": "rifle", "layer": "upper-body-additive", "loop": false, "duration": 1.00,
+      "keyframes": [
+        { "t": 0.00, "pose": "rifle_holster" },
+        { "t": 0.35, "pose": "rifle_low_ready" },
+        { "t": 0.78, "pose": "rifle_idle" },
+        { "t": 1.00, "pose": "rifle_idle" }
+      ]
+    },
+    {
+      "name": "rifle_idle", "group": "rifle", "layer": "upper-body-additive", "loop": true, "duration": 2.40,
+      "breathAmpDeg": 0.8, "breathFreqHz": 0.4167,
+      "keyframes": [
+        { "t": 0.00, "pose": "rifle_idle" },
+        { "t": 1.20, "pose": "rifle_idle" },
+        { "t": 2.40, "pose": "rifle_idle" }
+      ]
+    },
+    {
+      "name": "rifle_ads", "group": "rifle", "layer": "upper-body-additive", "loop": true, "duration": 0.18,
+      "breathAmpDeg": 0.2, "breathFreqHz": 0.0,
+      "keyframes": [
+        { "t": 0.00, "pose": "rifle_ads" },
+        { "t": 0.18, "pose": "rifle_ads" }
+      ]
+    },
+    {
+      "name": "rifle_fire", "group": "rifle", "layer": "upper-body-additive", "loop": false, "duration": 0.14,
+      "keyframes": [
+        { "t": 0.00, "pose": "rifle_ads" },
+        { "t": 0.04, "pose": "rifle_fire_kick" },
+        { "t": 0.14, "pose": "rifle_ads" }
+      ]
+    },
+    {
+      "name": "rifle_reload", "group": "rifle", "layer": "upper-body-additive", "loop": false, "duration": 2.43,
+      "keyframes": [
+        { "t": 0.00, "pose": "rifle_idle" },
+        { "t": 0.45, "pose": "rifle_reload_mag_out" },
+        { "t": 0.95, "pose": "rifle_reload_pouch" },
+        { "t": 1.48, "pose": "rifle_reload_mag_out" },
+        { "t": 1.95, "pose": "rifle_reload_slap" },
+        { "t": 2.43, "pose": "rifle_idle" }
+      ]
+    },
+    {
+      "name": "rifle_unequip", "group": "rifle", "layer": "upper-body-additive", "loop": false, "duration": 0.28,
+      "keyframes": [
+        { "t": 0.00, "pose": "rifle_idle" },
+        { "t": 0.28, "pose": "rifle_holster" }
+      ]
+    },
+    {
+      "name": "sniper_equip", "group": "sniper", "layer": "upper-body-additive", "loop": false, "duration": 1.25,
+      "keyframes": [
+        { "t": 0.00, "pose": "sniper_holster" },
+        { "t": 0.45, "pose": "sniper_low_ready" },
+        { "t": 0.98, "pose": "sniper_idle" },
+        { "t": 1.25, "pose": "sniper_idle" }
+      ]
+    },
+    {
+      "name": "sniper_idle", "group": "sniper", "layer": "upper-body-additive", "loop": true, "duration": 2.40,
+      "breathAmpDeg": 0.7, "breathFreqHz": 0.4167,
+      "keyframes": [
+        { "t": 0.00, "pose": "sniper_idle" },
+        { "t": 1.20, "pose": "sniper_idle" },
+        { "t": 2.40, "pose": "sniper_idle" }
+      ]
+    },
+    {
+      "name": "sniper_ads", "group": "sniper", "layer": "upper-body-additive", "loop": true, "duration": 0.22,
+      "breathAmpDeg": 0.15, "breathFreqHz": 0.0,
+      "keyframes": [
+        { "t": 0.00, "pose": "sniper_ads" },
+        { "t": 0.22, "pose": "sniper_ads" }
+      ]
+    },
+    {
+      "name": "sniper_fire", "group": "sniper", "layer": "upper-body-additive", "loop": false, "duration": 0.35,
+      "keyframes": [
+        { "t": 0.00, "pose": "sniper_ads" },
+        { "t": 0.07, "pose": "sniper_fire_kick" },
+        { "t": 0.35, "pose": "sniper_ads" }
+      ]
+    },
+    {
+      "name": "sniper_bolt", "group": "sniper", "layer": "upper-body-additive", "loop": false, "duration": 1.10,
+      "keyframes": [
+        { "t": 0.00, "pose": "sniper_idle" },
+        { "t": 0.28, "pose": "sniper_bolt_up" },
+        { "t": 0.54, "pose": "sniper_bolt_back" },
+        { "t": 0.80, "pose": "sniper_bolt_up" },
+        { "t": 1.10, "pose": "sniper_idle" }
+      ]
+    },
+    {
+      "name": "sniper_reload", "group": "sniper", "layer": "upper-body-additive", "loop": false, "duration": 3.67,
+      "keyframes": [
+        { "t": 0.00, "pose": "sniper_idle" },
+        { "t": 0.70, "pose": "sniper_reload_mag_out" },
+        { "t": 1.50, "pose": "sniper_reload_pouch" },
+        { "t": 2.35, "pose": "sniper_reload_mag_out" },
+        { "t": 2.95, "pose": "sniper_bolt_up" },
+        { "t": 3.25, "pose": "sniper_bolt_back" },
+        { "t": 3.67, "pose": "sniper_idle" }
+      ]
+    },
+    {
+      "name": "sniper_unequip", "group": "sniper", "layer": "upper-body-additive", "loop": false, "duration": 0.30,
+      "keyframes": [
+        { "t": 0.00, "pose": "sniper_idle" },
+        { "t": 0.30, "pose": "sniper_holster" }
+      ]
+    },
+    {
+      "name": "katana_equip", "group": "katana", "layer": "upper-body-additive", "loop": false, "duration": 1.25,
+      "keyframes": [
+        { "t": 0.00, "pose": "katana_sheath_reach" },
+        { "t": 0.45, "pose": "katana_sheath_reach" },
+        { "t": 0.90, "pose": "katana_guard" },
+        { "t": 1.25, "pose": "katana_guard" }
+      ]
+    },
+    {
+      "name": "katana_guard", "group": "katana", "layer": "upper-body-additive", "loop": true, "duration": 2.00,
+      "breathAmpDeg": 0.75, "breathFreqHz": 0.5,
+      "keyframes": [
+        { "t": 0.00, "pose": "katana_guard" },
+        { "t": 1.00, "pose": "katana_guard" },
+        { "t": 2.00, "pose": "katana_guard" }
+      ]
+    },
+    {
+      "name": "katana_swing_l", "group": "katana", "layer": "upper-body-additive", "loop": false, "duration": 0.38,
+      "keyframes": [
+        { "t": 0.00, "pose": "katana_guard" },
+        { "t": 0.11, "pose": "katana_windup_l" },
+        { "t": 0.24, "pose": "katana_follow_l" },
+        { "t": 0.38, "pose": "katana_guard" }
+      ]
+    },
+    {
+      "name": "katana_swing_r", "group": "katana", "layer": "upper-body-additive", "loop": false, "duration": 0.38,
+      "keyframes": [
+        { "t": 0.00, "pose": "katana_guard" },
+        { "t": 0.11, "pose": "katana_windup_r" },
+        { "t": 0.24, "pose": "katana_follow_r" },
+        { "t": 0.38, "pose": "katana_guard" }
+      ]
+    },
+    {
+      "name": "katana_block", "group": "katana", "layer": "upper-body-additive", "loop": true, "duration": 0.20,
+      "breathAmpDeg": 0.15, "breathFreqHz": 0.0,
+      "keyframes": [
+        { "t": 0.00, "pose": "katana_block" },
+        { "t": 0.20, "pose": "katana_block" }
+      ]
+    },
+    {
+      "name": "katana_block_hit", "group": "katana", "layer": "upper-body-additive", "loop": false, "duration": 0.24,
+      "keyframes": [
+        { "t": 0.00, "pose": "katana_block" },
+        { "t": 0.06, "pose": "katana_block_recoil" },
+        { "t": 0.24, "pose": "katana_block" }
+      ]
+    },
+    {
+      "name": "katana_unequip", "group": "katana", "layer": "upper-body-additive", "loop": false, "duration": 0.30,
+      "keyframes": [
+        { "t": 0.00, "pose": "katana_guard" },
+        { "t": 0.30, "pose": "katana_unequip" }
+      ]
+    },
+    {
+      "name": "katana_heavy", "group": "katana", "layer": "full-body", "loop": false, "duration": 0.62,
+      "fullBody": true
+    },
+    {
+      "name": "knockdown", "group": "hit", "layer": "full-body", "loop": false, "duration": 0.75,
+      "fullBody": true
+    },
+    {
+      "name": "get_up", "group": "hit", "layer": "full-body", "loop": false, "duration": 0.90,
+      "fullBody": true
+    }
+  ]
+}

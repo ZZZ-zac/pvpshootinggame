@@ -1,28 +1,120 @@
 {
   "clips": [
     {
-      "name": "idle",
-      "file": "idle.json"
-    },
-    {
-      "name": "walk",
-      "file": "walk.json"
-    },
-    {
-      "name": "run",
-      "file": "run.json"
-    },
-    {
-      "name": "sprint",
-      "file": "sprint.json"
-    },
-    {
       "name": "crouch_idle",
       "file": "crouch_idle.json"
     },
     {
       "name": "crouch_walk",
       "file": "crouch_walk.json"
+    },
+    {
+      "name": "get_up",
+      "file": "get_up.json"
+    },
+    {
+      "name": "hit_back",
+      "file": "hit_back.json"
+    },
+    {
+      "name": "hit_front",
+      "file": "hit_front.json"
+    },
+    {
+      "name": "hit_left",
+      "file": "hit_left.json"
+    },
+    {
+      "name": "hit_right",
+      "file": "hit_right.json"
+    },
+    {
+      "name": "idle",
+      "file": "idle.json"
+    },
+    {
+      "name": "jump_apex",
+      "file": "jump_apex.json"
+    },
+    {
+      "name": "jump_fall",
+      "file": "jump_fall.json"
+    },
+    {
+      "name": "jump_start",
+      "file": "jump_start.json"
+    },
+    {
+      "name": "knockdown",
+      "file": "knockdown.json"
+    },
+    {
+      "name": "land",
+      "file": "land.json"
+    },
+    {
+      "name": "rifle_ads",
+      "file": "rifle_ads.json"
+    },
+    {
+      "name": "rifle_equip",
+      "file": "rifle_equip.json"
+    },
+    {
+      "name": "rifle_fire",
+      "file": "rifle_fire.json"
+    },
+    {
+      "name": "rifle_idle",
+      "file": "rifle_idle.json"
+    },
+    {
+      "name": "rifle_reload",
+      "file": "rifle_reload.json"
+    },
+    {
+      "name": "rifle_unequip",
+      "file": "rifle_unequip.json"
+    },
+    {
+      "name": "run",
+      "file": "run.json"
+    },
+    {
+      "name": "sniper_ads",
+      "file": "sniper_ads.json"
+    },
+    {
+      "name": "sniper_bolt",
+      "file": "sniper_bolt.json"
+    },
+    {
+      "name": "sniper_equip",
+      "file": "sniper_equip.json"
+    },
+    {
+      "name": "sniper_fire",
+      "file": "sniper_fire.json"
+    },
+    {
+      "name": "sniper_idle",
+      "file": "sniper_idle.json"
+    },
+    {
+      "name": "sniper_reload",
+      "file": "sniper_reload.json"
+    },
+    {
+      "name": "sniper_unequip",
+      "file": "sniper_unequip.json"
+    },
+    {
+      "name": "sprint",
+      "file": "sprint.json"
+    },
+    {
+      "name": "stagger_heavy",
+      "file": "stagger_heavy.json"
     },
     {
       "name": "strafe_l",
@@ -41,40 +133,8 @@
       "file": "turn_r.json"
     },
     {
-      "name": "jump_start",
-      "file": "jump_start.json"
-    },
-    {
-      "name": "jump_apex",
-      "file": "jump_apex.json"
-    },
-    {
-      "name": "jump_fall",
-      "file": "jump_fall.json"
-    },
-    {
-      "name": "land",
-      "file": "land.json"
-    },
-    {
-      "name": "hit_front",
-      "file": "hit_front.json"
-    },
-    {
-      "name": "hit_back",
-      "file": "hit_back.json"
-    },
-    {
-      "name": "hit_left",
-      "file": "hit_left.json"
-    },
-    {
-      "name": "hit_right",
-      "file": "hit_right.json"
-    },
-    {
-      "name": "stagger_heavy",
-      "file": "stagger_heavy.json"
+      "name": "walk",
+      "file": "walk.json"
     }
   ]
 }

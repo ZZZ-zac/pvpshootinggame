@@ -33,7 +33,6 @@ export const computeSpreadDegrees = (
   if (!grounded) {
     spread += weapon.inaccuracyJump;
   } else if (horizontalSpeed > CS2.accurateStopSpeed) {
-    // Use active movement cap so scoped AWP (100 u/s) hits full moving inaccuracy instead of ~24%
     const effectiveMaxSpeed =
       weapon.scoped && scoped && weapon.scopedMaxSpeed !== undefined ? weapon.scopedMaxSpeed : weapon.maxSpeed;
     const ratio = Math.min(
@@ -82,30 +81,18 @@ export const traceShot = (
   const coverHits = raycaster.intersectObjects(coverMeshes, false);
   const nearestCover = coverHits[0];
 
-  const targetHits = raycaster.intersectObjects(spawner.getHitboxMeshes(), false);
-  for (const intersection of targetHits) {
-    if (nearestCover && nearestCover.distance < intersection.distance) {
-      return {
-        hit: false,
-        hitCover: true,
-        point: nearestCover.point,
-        distance: nearestCover.distance,
-        spreadDegrees,
-      };
-    }
-    const target = intersection.object.userData.target as Target | undefined;
-    const part = intersection.object.userData.hitbox as HitboxName | undefined;
-    if (target?.alive && part) {
-      return {
-        hit: true,
-        hitCover: false,
-        target,
-        part,
-        point: intersection.point,
-        distance: intersection.distance,
-        spreadDegrees,
-      };
-    }
+  // Phase N1: query simplified targets via shared N0 static hitbox spec
+  const targetHit = spawner.intersectRay(origin, direction, maxRange);
+  if (targetHit && (!nearestCover || targetHit.distance < nearestCover.distance)) {
+    return {
+      hit: true,
+      hitCover: false,
+      target: targetHit.target,
+      part: targetHit.part,
+      point: targetHit.point,
+      distance: targetHit.distance,
+      spreadDegrees,
+    };
   }
 
   if (nearestCover) {

@@ -8,4 +8,6 @@ export * from './springBones';
 export * from './footIK';
 export * from './cameraCoupling';
 export * from './CharacterAnimator';
+export * from './WeaponAnimator';
+export * from './supportHandIK';
 export * from './devPanel';

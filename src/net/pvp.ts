@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { TEAM_SPAWNS, type HitboxName, type WeaponId } from '../config';
 import { instantiateCheyanne, onCheyanneReady, STEP_UNITS, type CheyanneInstance } from '../models/cheyanne';
+import { getRemoteLodTier } from '../hitboxes/characterHitboxes';
+
+export const DEFAULT_NETWORK_CULL_RADIUS_UNITS = 8000; // 200m at 40 u/m
 
 // Minimal PeerJS global typings (loaded from CDN in index.html so zero npm install is needed)
 interface PeerConnection {
@@ -52,7 +55,29 @@ export interface PvPPlayerState {
   weapon: WeaponId;
   hp: number;
   alive: boolean;
+  // N3 extended state sync (weapon fields optional until Segment 3 weapon is verified)
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  planarSpeed?: number;
+  animState?: string;
+  hitCooldown?: number;
+  lastHitDirX?: number;
+  lastHitDirZ?: number;
+  lastHitKind?: 'light' | 'heavy' | 'knockdown';
+  weaponId?: WeaponId;
+  weaponState?: string;
+  adsBlend?: number;
 }
+
+// N5 DEFERRED - network weapon events (FIRE/RELOAD/ADS) will be added
+// after Segment 3 weapon animation is verified.
+export type PvPDeferredWeaponEvent =
+  | { type: 'weapon_fire'; id: string }
+  | { type: 'weapon_reload'; id: string }
+  | { type: 'weapon_ads'; id: string; active: boolean }
+  | { type: 'weapon_equip'; id: string }
+  | { type: 'weapon_melee_hit'; id: string };
 
 export interface PvPShotMsg {
   type: 'shot';
@@ -138,7 +163,16 @@ export interface RemoteAvatar {
   cheyanne: CheyanneInstance | null;
   teamRing: THREE.Mesh;
   disposed: boolean;
+  // N3 interpolation & bounded extrapolation state
+  lastSnapshotAt?: number;
+  lastVelX?: number;
+  lastVelY?: number;
+  lastVelZ?: number;
+  targetPlanarSpeed?: number;
 }
+
+const N3_INTERP_DELAY_MS = 120; // ~100-150ms interpolation delay
+const N3_MAX_EXTRAP_MS = 200;   // bounded velocity extrapolation; never extrapolates state/weapon
 
 export interface PvPCallbacks {
   onStatus: (mode: PvPMode, text: string, roomCode: string, peerCount: number) => void;
@@ -149,6 +183,8 @@ export interface PvPCallbacks {
   onRoundStart: (msg: PvPRoundStartMsg, mySlot: PvPSpawnSlot) => void;
   onScoreUpdate: (scores: { blue: number; gold: number }, round: number, visible: boolean) => void;
   onPeerLeft: (name: string) => void;
+  // N5 DEFERRED - empty hook only; not wired until Segment 3 weapon is verified.
+  onWeaponEvent?: (ev: PvPDeferredWeaponEvent) => void;
 }
 
 const PEER_PREFIX = 'cs2lab-';
@@ -214,6 +250,7 @@ export class PvPNetwork {
   private avatars = new Map<string, RemoteAvatar>();
   private assignments = new Map<string, PvPSpawnSlot>();
   private lastSendAt = 0;
+  networkCullRadiusUnits = DEFAULT_NETWORK_CULL_RADIUS_UNITS;
   private roundResetTimer: number | null = null;
 
   constructor(
@@ -573,7 +610,7 @@ export class PvPNetwork {
     if (!this.connected || !this.localId || this.connections.size === 0) return;
     if (now - this.lastSendAt < 33) return; // ~30 Hz sync
     this.lastSendAt = now;
-    this.broadcast({
+    const msg: PvPMessage = {
       type: 'state',
       state: {
         ...state,
@@ -583,7 +620,34 @@ export class PvPNetwork {
         hp: this.localHp,
         alive: this.localAlive,
       },
-    });
+    };
+    const maxDistSq = this.networkCullRadiusUnits * this.networkCullRadiusUnits;
+    for (const [peerId, conn] of this.connections) {
+      if (!conn.open) continue;
+      // Network radius culling: skip peers beyond cull radius; send on-demand when in range or unknown
+      const avatar = this.avatars.get(peerId);
+      if (avatar) {
+        const dx = avatar.targetPos.x - state.x;
+        const dy = avatar.targetPos.y - state.y;
+        const dz = avatar.targetPos.z - state.z;
+        if (dx * dx + dy * dy + dz * dz > maxDistSq) continue;
+      }
+      try { conn.send(msg); } catch { /* ignore */ }
+    }
+  }
+
+  getLodStats(localX: number, localY: number, localZ: number): { LOD0: number; LOD1: number; LOD2: number; LOD3: number } {
+    const counts = { LOD0: 0, LOD1: 0, LOD2: 0, LOD3: 0 };
+    for (const avatar of this.avatars.values()) {
+      const distUnits = Math.hypot(
+        avatar.group.position.x - localX,
+        avatar.group.position.y - localY,
+        avatar.group.position.z - localZ,
+      );
+      const tier = getRemoteLodTier(distUnits);
+      counts[tier.id]++;
+    }
+    return counts;
   }
 
   sendShot(ox: number, oy: number, oz: number, tx: number, ty: number, tz: number, weapon: WeaponId): void {
@@ -816,6 +880,19 @@ export class PvPNetwork {
       avatar.smoothCrouch = s.crouch ? 1 : 0;
     }
     if (avatar.alive && !s.alive) avatar.deathAt = performance.now();
+    const nowMs = performance.now();
+    if (avatar.lastSnapshotAt !== undefined) {
+      const dtSec = Math.max(0.01, (nowMs - avatar.lastSnapshotAt) / 1000);
+      avatar.lastVelX = s.vx ?? (avatar.targetPos.x - avatar.group.position.x) / dtSec;
+      avatar.lastVelY = s.vy ?? (avatar.targetPos.y - avatar.group.position.y) / dtSec;
+      avatar.lastVelZ = s.vz ?? (avatar.targetPos.z - avatar.group.position.z) / dtSec;
+    } else {
+      avatar.lastVelX = s.vx ?? 0;
+      avatar.lastVelY = s.vy ?? 0;
+      avatar.lastVelZ = s.vz ?? 0;
+    }
+    avatar.lastSnapshotAt = nowMs;
+    avatar.targetPlanarSpeed = s.planarSpeed;
     avatar.hp = s.hp;
     avatar.alive = s.alive;
     avatar.crouch = s.crouch;
@@ -831,13 +908,23 @@ export class PvPNetwork {
   }
 
   update(dt: number, now: number): void {
-    const lerpAlpha = Math.min(1, dt * 16);
+    // N3: interpolation delay (~120ms) + slerped yaw; bounded 200ms extrapolation on snapshot loss
+    const interpAlpha = Math.min(1, dt * (1000 / N3_INTERP_DELAY_MS));
     for (const avatar of this.avatars.values()) {
-      avatar.group.position.lerp(avatar.targetPos, lerpAlpha);
+      const sinceSnapMs = avatar.lastSnapshotAt !== undefined ? now - avatar.lastSnapshotAt : 0;
+      if (sinceSnapMs > N3_INTERP_DELAY_MS && sinceSnapMs <= N3_INTERP_DELAY_MS + N3_MAX_EXTRAP_MS) {
+        // Bounded velocity-only extrapolation (never extrapolates animState or weapon state)
+        const extrapDt = Math.min(dt, N3_MAX_EXTRAP_MS / 1000);
+        avatar.group.position.x += (avatar.lastVelX ?? 0) * extrapDt;
+        avatar.group.position.y += (avatar.lastVelY ?? 0) * extrapDt;
+        avatar.group.position.z += (avatar.lastVelZ ?? 0) * extrapDt;
+      } else if (sinceSnapMs <= N3_INTERP_DELAY_MS) {
+        avatar.group.position.lerp(avatar.targetPos, interpAlpha);
+      }
       let dyaw = avatar.targetYaw - avatar.group.rotation.y;
       while (dyaw > Math.PI) dyaw -= Math.PI * 2;
       while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-      const yawStep = dyaw * lerpAlpha;
+      const yawStep = dyaw * interpAlpha;
       avatar.group.rotation.y += yawStep;
       const turnRate = dt > 0.0005 ? yawStep / dt : 0;
 

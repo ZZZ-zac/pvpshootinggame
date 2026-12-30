@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { CLIP_CONTRACT, type ClipContractEntry } from './clipContract';
+import { CLIP_CONTRACT, type ClipContractEntry, type ClipGroup } from './clipContract';
+import { getClipAuditScores } from './clipLoader';
 import type { AnimatorDebugSnapshot, CharacterAnimator } from './CharacterAnimator';
 
 /**
@@ -22,12 +23,16 @@ export class AnimationDevPanel {
 
   // Clip preview state (reuses existing TP inspect character; no new renderer/scene)
   private previewAction: THREE.AnimationAction | null = null;
+  private previewBaseIdleAction: THREE.AnimationAction | null = null;
   private previewEntry: ClipContractEntry | null = null;
   private previewPaused = false;
   private previewSpeed = 1.0;
   private showSeamMarkers = true;
   private showGroundPlane = false;
+  private showWeaponPlaceholder = true;
   private groundPlane: THREE.Mesh | null = null;
+  private weaponPlaceholder: THREE.Group | null = null;
+  private weaponPlaceholderGroup: ClipGroup | null = null;
   private auditScores = new Map<string, number>();
 
   constructor(animator: CharacterAnimator) {
@@ -51,7 +56,7 @@ export class AnimationDevPanel {
       'display:none',
     ].join(';');
 
-    // Tab bar: Tuning (existing) | Clip Preview (new Segment 2.5a)
+    // Tab bar: Tuning (existing) | Clip Preview (34 clips)
     const tabBar = document.createElement('div');
     tabBar.style.cssText = 'display:flex;gap:4px;margin-bottom:8px;';
     const mkTab = (label: string, active: boolean) => {
@@ -61,7 +66,7 @@ export class AnimationDevPanel {
       return b;
     };
     const tuningTabBtn = mkTab('Tuning', true);
-    const previewTabBtn = mkTab('Clip Preview (19)', false);
+    const previewTabBtn = mkTab(`Clip Preview (${CLIP_CONTRACT.length})`, false);
     tabBar.append(tuningTabBtn, previewTabBtn);
     this.container.appendChild(tabBar);
 
@@ -136,10 +141,10 @@ export class AnimationDevPanel {
     };
     this.tuningSection.appendChild(btn);
 
-    // --- New Clip Preview Section (Segment 2.5a) ---
+    // --- Clip Preview Section (34 clips grouped) ---
     this.previewStatus = document.createElement('div');
-    this.previewStatus.style.cssText = 'color:#7ee787;margin-bottom:6px;font-size:10px;';
-    this.previewStatus.textContent = 'Select a procedural clip to preview on TP character.';
+    this.previewStatus.style.cssText = 'color:#7ee787;margin-bottom:6px;font-size:10px;white-space:pre-wrap;';
+    this.previewStatus.textContent = 'Select any of the 34 clips to preview on TP character.';
     this.previewSection.appendChild(this.previewStatus);
 
     // Loop seam timeline bar with t=0 and t=duration markers
@@ -183,6 +188,10 @@ export class AnimationDevPanel {
         this.previewAction.paused = this.previewPaused;
         this.previewAction.setEffectiveTimeScale(this.previewPaused ? 0 : this.previewSpeed);
       }
+      if (this.previewBaseIdleAction) {
+        this.previewBaseIdleAction.paused = this.previewPaused;
+        this.previewBaseIdleAction.setEffectiveTimeScale(this.previewPaused ? 0 : this.previewSpeed);
+      }
     };
     stepBackBtn.onclick = () => this.stepPreviewFrame(-1);
     stepFwdBtn.onclick = () => this.stepPreviewFrame(1);
@@ -199,9 +208,13 @@ export class AnimationDevPanel {
       this.showGroundPlane = v;
       this.updateGroundPlaneVisibility();
     });
+    this.addCheckbox(this.previewSection, 'Preview Weapon Mesh (hand_r)', this.showWeaponPlaceholder, (v) => {
+      this.showWeaponPlaceholder = v;
+      this.updateWeaponPlaceholder(this.previewEntry);
+    });
 
     this.clipListDiv = document.createElement('div');
-    this.clipListDiv.style.cssText = 'max-height:280px;overflow:auto;margin-top:6px;border-top:1px solid #30363d;padding-top:6px;';
+    this.clipListDiv.style.cssText = 'max-height:300px;overflow:auto;margin-top:6px;border-top:1px solid #30363d;padding-top:6px;';
     this.previewSection.appendChild(this.clipListDiv);
 
     void this.loadAuditScores();
@@ -212,42 +225,32 @@ export class AnimationDevPanel {
   }
 
   private async loadAuditScores(): Promise<void> {
-    if (typeof fetch === 'undefined') return;
-    try {
-      const res = await fetch('./assets/animations/index.json');
-      if (!res.ok) return;
-      const idx = (await res.json()) as { clips?: Array<{ name: string; file: string }> };
-      if (!Array.isArray(idx.clips)) return;
-      await Promise.all(
-        idx.clips.map(async (item) => {
-          const r = await fetch(`./assets/animations/${item.file}`);
-          if (!r.ok) return;
-          const j = (await r.json()) as { audit?: { minScore?: number } };
-          if (typeof j.audit?.minScore === 'number') {
-            this.auditScores.set(item.name, j.audit.minScore);
-          }
-        }),
-      );
-      this.refreshClipList();
-    } catch {
-      // Optional metadata fetch
-    }
+    const cached = getClipAuditScores();
+    cached.forEach((score, name) => this.auditScores.set(name, score));
+    this.refreshClipList();
   }
 
   private refreshClipList(): void {
     this.clipListDiv.innerHTML = '';
-    const proceduralEntries = CLIP_CONTRACT.filter(
-      (e) => e.source === 'procedural' || e.name === 'stagger_heavy',
-    );
-    for (const entry of proceduralEntries) {
-      const row = document.createElement('button');
-      const score = this.auditScores.get(entry.name);
-      const scoreTxt = score !== undefined ? `${score}/5` : '–';
-      const active = this.previewEntry?.name === entry.name;
-      row.textContent = `${entry.name}  | ${entry.duration.toFixed(2)}s | ${entry.loop ? 'loop' : 'once'} | ${scoreTxt}`;
-      row.style.cssText = `display:block;width:100%;text-align:left;padding:4px 6px;margin:2px 0;border:0;border-radius:3px;cursor:pointer;font:10px/1.3 ui-monospace,monospace;background:${active ? '#1f6feb' : '#21262d'};color:#e6edf3;`;
-      row.onclick = () => this.playIsolatedClip(entry);
-      this.clipListDiv.appendChild(row);
+    const groups: ClipGroup[] = ['locomotion', 'hit', 'sniper', 'rifle'];
+    for (const grp of groups) {
+      const entries = CLIP_CONTRACT.filter((e) => e.group === grp);
+      if (entries.length === 0) continue;
+      const header = document.createElement('div');
+      header.textContent = `${grp.toUpperCase()} (${entries.length})`;
+      header.style.cssText = 'color:#8b949e;font-weight:bold;margin:6px 0 2px 0;padding:2px 4px;border-bottom:1px solid #30363d;font-size:10px;';
+      this.clipListDiv.appendChild(header);
+      for (const entry of entries) {
+        const row = document.createElement('button');
+        const score = this.auditScores.get(entry.name) ?? getClipAuditScores().get(entry.name);
+        const scoreTxt = score !== undefined ? `${score}/5` : '–';
+        const tag = entry.layer === 'upper-body-additive' ? 'add' : entry.layer === 'full-body' ? 'full' : 'low';
+        const active = this.previewEntry?.name === entry.name;
+        row.textContent = `${entry.name} | ${entry.duration.toFixed(2)}s | ${entry.loop ? 'loop' : 'once'} | ${tag} | ${scoreTxt}`;
+        row.style.cssText = `display:block;width:100%;text-align:left;padding:4px 6px;margin:2px 0;border:0;border-radius:3px;cursor:pointer;font:10px/1.3 ui-monospace,monospace;background:${active ? '#1f6feb' : '#21262d'};color:#e6edf3;`;
+        row.onclick = () => this.playIsolatedClip(entry);
+        this.clipListDiv.appendChild(row);
+      }
     }
   }
 
@@ -257,21 +260,98 @@ export class AnimationDevPanel {
       this.previewStatus.textContent = `Missing clip: ${entry.name}`;
       return;
     }
+    const isAdditive = entry.layer === 'upper-body-additive';
+    const idleAction = isAdditive ? (this.animator.actions.get('idle') ?? null) : null;
+
     this.animator.actions.forEach((a) => {
-      if (a !== action) a.setEffectiveWeight(0);
+      if (a !== action && a !== idleAction) {
+        a.setEffectiveWeight(0);
+        a.enabled = false;
+      }
     });
+
+    if (idleAction && idleAction !== action) {
+      idleAction.reset();
+      idleAction.setLoop(THREE.LoopRepeat, Infinity);
+      idleAction.enabled = true;
+      idleAction.paused = this.previewPaused;
+      idleAction.setEffectiveWeight(1);
+      idleAction.setEffectiveTimeScale(this.previewPaused ? 0 : this.previewSpeed);
+      idleAction.play();
+    }
+    this.previewBaseIdleAction = idleAction;
+
     action.reset();
     action.setLoop(entry.loop ? THREE.LoopRepeat : THREE.LoopOnce, entry.loop ? Infinity : 1);
     action.clampWhenFinished = !entry.loop;
+    action.blendMode = isAdditive ? THREE.AdditiveAnimationBlendMode : THREE.NormalAnimationBlendMode;
     action.enabled = true;
     action.paused = this.previewPaused;
     action.setEffectiveWeight(1);
     action.setEffectiveTimeScale(this.previewPaused ? 0 : this.previewSpeed);
     action.play();
+
     this.previewAction = action;
     this.previewEntry = entry;
-    this.previewStatus.textContent = `Preview: ${entry.name} (${entry.duration.toFixed(2)}s, ${entry.loop ? 'loop' : 'one-shot'})`;
+    this.updateWeaponPlaceholder(entry);
+
+    const addNote = isAdditive ? '\nadditive — applied on top of idle' : '';
+    this.previewStatus.textContent = `Preview: ${entry.name} (${entry.duration.toFixed(2)}s, ${entry.loop ? 'loop' : 'one-shot'}, ${entry.layer})${addNote}`;
     this.refreshClipList();
+  }
+
+  private updateWeaponPlaceholder(entry: ClipContractEntry | null): void {
+    const wantedGroup: ClipGroup | null =
+      this.showWeaponPlaceholder &&
+      entry &&
+      (entry.group === 'sniper' || entry.group === 'rifle')
+        ? entry.group
+        : null;
+
+    if (!wantedGroup) {
+      if (this.weaponPlaceholder && this.weaponPlaceholder.parent) {
+        this.weaponPlaceholder.parent.remove(this.weaponPlaceholder);
+      }
+      return;
+    }
+
+    const handR = this.animator.root.getObjectByName('hand_r');
+    if (!handR) return;
+
+    if (this.weaponPlaceholderGroup !== wantedGroup || !this.weaponPlaceholder) {
+      if (this.weaponPlaceholder && this.weaponPlaceholder.parent) {
+        this.weaponPlaceholder.parent.remove(this.weaponPlaceholder);
+      }
+      const grp = new THREE.Group();
+      grp.name = `AnimPreview_Placeholder_${wantedGroup}`;
+      const mat = new THREE.MeshBasicMaterial({
+        color: wantedGroup === 'sniper' ? 0x58a6ff : 0xf0883e,
+        wireframe: false,
+        transparent: true,
+        opacity: 0.78,
+      });
+
+      if (wantedGroup === 'sniper') {
+        // 120 cm box in model-space metres (1.20 m)
+        const geo = new THREE.BoxGeometry(0.06, 0.12, 1.20);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(0, 0, 0.40);
+        grp.add(mesh);
+      } else {
+        // 80 cm box in model-space metres (0.80 m)
+        const geo = new THREE.BoxGeometry(0.055, 0.11, 0.80);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(0, 0, 0.25);
+        grp.add(mesh);
+      }
+
+      this.weaponPlaceholder = grp;
+      this.weaponPlaceholderGroup = wantedGroup;
+    }
+
+    if (this.weaponPlaceholder.parent !== handR) {
+      handR.add(this.weaponPlaceholder);
+    }
   }
 
   private stepPreviewFrame(dir: -1 | 1): void {
@@ -287,15 +367,32 @@ export class AnimationDevPanel {
     this.previewPaused = true;
     this.previewAction.paused = true;
     this.previewAction.time = next;
+    if (this.previewBaseIdleAction) {
+      this.previewBaseIdleAction.paused = true;
+    }
     this.animator.mixer.update(0);
     this.seamFill.style.width = `${Math.min(100, (next / dur) * 100).toFixed(1)}%`;
-    this.previewStatus.textContent = `Step: ${this.previewEntry.name} t=${next.toFixed(3)}s / ${dur.toFixed(2)}s`;
+    const addNote = this.previewEntry.layer === 'upper-body-additive' ? '\nadditive — applied on top of idle' : '';
+    this.previewStatus.textContent = `Step: ${this.previewEntry.name} t=${next.toFixed(3)}s / ${dur.toFixed(2)}s${addNote}`;
   }
 
   private exitPreview(): void {
+    if (this.previewAction) {
+      this.previewAction.blendMode = THREE.NormalAnimationBlendMode;
+      this.previewAction.setEffectiveWeight(0);
+      this.previewAction.enabled = false;
+    }
+    const idle = this.animator.actions.get('idle');
+    const walk = this.animator.actions.get('walk');
+    const run = this.animator.actions.get('run');
+    if (idle) idle.enabled = true;
+    if (walk) walk.enabled = true;
+    if (run) run.enabled = true;
     this.previewAction = null;
+    this.previewBaseIdleAction = null;
     this.previewEntry = null;
     this.previewPaused = false;
+    this.updateWeaponPlaceholder(null);
     this.seamFill.style.width = '0%';
     this.previewStatus.textContent = 'Exited preview; live state machine active.';
     this.refreshClipList();
@@ -361,10 +458,14 @@ export class AnimationDevPanel {
   toggle(force?: boolean): void {
     this.visible = force ?? !this.visible;
     this.container.style.display = this.visible ? 'block' : 'none';
-    if (!this.visible && this.groundPlane) {
-      this.groundPlane.visible = false;
-    } else if (this.visible && this.showGroundPlane) {
-      this.updateGroundPlaneVisibility();
+    if (!this.visible) {
+      if (this.groundPlane) this.groundPlane.visible = false;
+      if (this.weaponPlaceholder && this.weaponPlaceholder.parent) {
+        this.weaponPlaceholder.parent.remove(this.weaponPlaceholder);
+      }
+    } else {
+      if (this.showGroundPlane) this.updateGroundPlaneVisibility();
+      if (this.previewEntry) this.updateWeaponPlaceholder(this.previewEntry);
     }
   }
 

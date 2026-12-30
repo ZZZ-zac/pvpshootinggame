@@ -449,153 +449,12 @@ const buildDeagle = (): GunModel => {
   return withMag(g, mag, { slide, slideRestZ: slide.position.z, hammer, muzzleFlash });
 };
 
-// ---- Katana (武士刀) — curved steel blade, gold tsuba, crimson-wrapped tsuka & gloved right hand ----
-const buildKatana = (): GunModel => {
-  const bladeMat = new THREE.MeshStandardMaterial({
-    color: 0xd4dce3,
-    roughness: 0.16,
-    metalness: 0.94,
-  });
-  const muneMat = new THREE.MeshStandardMaterial({
-    color: 0x5c6670,
-    roughness: 0.34,
-    metalness: 0.85,
-  });
-  const haMat = new THREE.MeshStandardMaterial({
-    color: 0xf4f9ff,
-    emissive: 0x5a7fa3,
-    emissiveIntensity: 0.25,
-    roughness: 0.08,
-    metalness: 0.98,
-  });
-  const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xc9a246,
-    roughness: 0.28,
-    metalness: 0.88,
-  });
-  const tsubaMat = new THREE.MeshStandardMaterial({
-    color: 0x2a241d,
-    roughness: 0.42,
-    metalness: 0.78,
-  });
-  const itoMat = new THREE.MeshStandardMaterial({
-    color: 0x6b1822, // deep crimson tsuka-ito cord wrap
-    roughness: 0.84,
-    metalness: 0.08,
-  });
-  const samegawaMat = new THREE.MeshStandardMaterial({
-    color: 0xe2dcd0, // pale ray-skin diamonds underneath wrap
-    roughness: 0.65,
-    metalness: 0.04,
-  });
-
-  const g = new THREE.Group();
-  const bladePivot = new THREE.Group();
-  g.add(bladePivot);
-
-  // Build katana along -Z (handle at +Z, long gently curving blade forward to -Z)
-  const sword = new THREE.Group();
-  bladePivot.add(sword);
-
-  // 1) Tsuka (handle): pale samegawa core + crimson tsuka-ito diamond wrap bands
-  sword.add(box(1.55, 2.35, 16.5, samegawaMat, [0, 0, 8.5]));
-  for (let i = 0; i < 8; i++) {
-    const z = 1.6 + i * 2.0;
-    sword.add(box(1.78, 2.52, 0.95, itoMat, [0, 0, z], [0, 0, 0.08]));
-    sword.add(box(1.72, 2.48, 0.45, itoMat, [0, 0, z + 0.95], [0, 0, -0.08]));
-  }
-  // Kashira (gold pommel cap)
-  sword.add(box(1.9, 2.7, 1.4, goldMat, [0, 0, 17.2]));
-  sword.add(box(1.6, 2.3, 0.6, tsubaMat, [0, 0, 18.0]));
-
-  // 2) Fuchi (collar), ornate Tsuba (handguard), and Habaki (brass blade collar)
-  sword.add(box(1.95, 2.8, 1.2, goldMat, [0, 0, 0.6]));
-  // Round-octagonal dark bronze tsuba with gold rim accent
-  const tsubaDisc = cyl(3.4, 3.4, 0.65, tsubaMat, [0, 0, -0.1], [Math.PI / 2, 0, 0], 10);
-  tsubaDisc.scale.set(0.82, 1, 1.05);
-  sword.add(tsubaDisc);
-  const tsubaRim = cyl(3.55, 3.55, 0.25, goldMat, [0, 0, -0.1], [Math.PI / 2, 0, 0], 10);
-  tsubaRim.scale.set(0.82, 1, 1.05);
-  sword.add(tsubaRim);
-  // Habaki collar gripping base of blade
-  sword.add(box(1.05, 2.35, 2.6, goldMat, [0, 0.1, -1.65]));
-
-  // 3) Curved steel Katana blade (ExtrudeGeometry in XY plane, rotated to extend along -Z)
-  const bladeShape = new THREE.Shape();
-  // x maps to -Z (forward length), y maps to +Y (gentle upward sori curve)
-  bladeShape.moveTo(2.4, -0.95);
-  bladeShape.bezierCurveTo(18, -0.5, 36, 0.9, 52, 3.3);     // sharp leading edge (ha)
-  bladeShape.lineTo(54.8, 5.55);                             // kissaki razor tip
-  bladeShape.bezierCurveTo(40, 4.1, 20, 2.2, 2.4, 1.15);     // spine (mune)
-  bladeShape.closePath();
-
-  const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
-    depth: 0.42,
-    bevelEnabled: true,
-    bevelThickness: 0.14,
-    bevelSize: 0.1,
-    bevelSegments: 2,
-    curveSegments: 28,
-  });
-  bladeGeo.translate(0, 0, -0.21);
-  const bladeMesh = new THREE.Mesh(bladeGeo, bladeMat);
-  bladeMesh.rotation.y = Math.PI / 2;
-  sword.add(bladeMesh);
-
-  // Dark brushed spine ridge (mune) along top curve
-  const munePts = new THREE.CubicBezierCurve3(
-    new THREE.Vector3(0, 1.18, -2.4),
-    new THREE.Vector3(0, 2.22, -20),
-    new THREE.Vector3(0, 4.12, -40),
-    new THREE.Vector3(0, 5.55, -54.8),
-  );
-  sword.add(new THREE.Mesh(new THREE.TubeGeometry(munePts, 28, 0.22, 6, false), muneMat));
-
-  // Razor-bright polished edge highlight (ha / hamon)
-  const haPts = new THREE.CubicBezierCurve3(
-    new THREE.Vector3(0, -0.98, -2.4),
-    new THREE.Vector3(0, -0.52, -18),
-    new THREE.Vector3(0, 0.92, -36),
-    new THREE.Vector3(0, 3.32, -52),
-  );
-  sword.add(new THREE.Mesh(new THREE.TubeGeometry(haPts, 28, 0.14, 6, false), haMat));
-
-  // 4) Gloved tactical right hand gripping the tsuka solidly
-  const knifeHand = new THREE.Group();
-  knifeHand.position.set(0.4, -0.4, 6.2);
-  const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x263038, roughness: 0.86, metalness: 0.06 });
-  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x181b1e, roughness: 0.76, metalness: 0.14 });
-  const knuckleMat = new THREE.MeshStandardMaterial({ color: 0x3b4248, roughness: 0.5, metalness: 0.5 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xc99c7c, roughness: 0.72, metalness: 0.02 });
-
-  // Forearm sleeve angling back toward bottom-right
-  knifeHand.add(box(5.0, 4.6, 23, sleeveMat, [3.7, -4.0, 15.6], [0.18, 0.26, -0.16]));
-  // Wrist cuff & velcro strap
-  knifeHand.add(box(4.6, 4.0, 2.8, gloveMat, [1.5, -1.3, 5.2], [0.1, 0.14, -0.1]));
-  knifeHand.add(box(4.8, 0.95, 1.3, knuckleMat, [1.5, 0.65, 5.2], [0.1, 0.14, -0.1]));
-  // Palm wrapping around right side of tsuka
-  knifeHand.add(box(3.4, 4.2, 6.2, gloveMat, [1.45, 0.1, 0.4]));
-  knifeHand.add(box(1.1, 4.0, 4.4, knuckleMat, [3.0, 0.2, 0.4]));
-  // 4 curled fingers wrapping across the front/left of the tsuka
-  for (let i = 0; i < 4; i++) {
-    const fz = -2.0 + i * 1.45;
-    knifeHand.add(box(2.7, 1.05, 1.15, gloveMat, [-0.1, 1.45 - i * 0.08, fz], [0, 0, 0.18]));
-    knifeHand.add(box(1.1, 2.1, 1.0, skinMat, [-1.3, 0.4, fz], [0, 0, -0.15]));
-  }
-  // Opposing thumb bracing on the top-right near the tsuba
-  knifeHand.add(box(1.3, 2.6, 1.4, gloveMat, [-0.85, 1.9, -2.5], [-0.45, 0.15, 0.28]));
-  bladePivot.add(knifeHand);
-
-  return { group: g, bladePivot, knifeHand, melee: true };
-};
-
 const GUN_BUILDERS: Record<WeaponId, () => GunModel> = {
   awp: buildAwp,
   ak47: buildAk47,
   m4a1: buildM4a1,
   m4a4: buildM4a4,
   deagle: buildDeagle,
-  katana: buildKatana,
 };
 
 const handSleeveMat = new THREE.MeshStandardMaterial({ color: 0x2b363d, roughness: 0.85, metalness: 0.05 });
@@ -715,4 +574,88 @@ export const buildGunModel = (id: WeaponId): GunModel => {
   }
   applyToonToObject(model.group, 4);
   return model;
+};
+
+// --- Segment 3 Phase W7: FP Viewmodel Procedural Animation ---
+import type { WeaponAnimatorOutput } from '../animation/WeaponAnimator';
+import { WEAPON_MOUNT_OFFSETS } from '../animation/WeaponAnimator';
+
+const VIEWMODEL_BASE_POS: [number, number, number] = [20, -19, -32];
+const VIEWMODEL_BASE_ROT_Y = -0.04;
+
+/**
+ * Drives the separate FP viewmodel meshes (buildGunModel) directly from the
+ * shared WeaponAnimator output so FP and TP stay in lockstep with zero
+ * duplicated state machine logic. Does NOT modify buildGunModel structure.
+ */
+export const applyViewmodelWeaponPose = (
+  model: GunModel,
+  anim: WeaponAnimatorOutput,
+): void => {
+  const wid = anim.weaponId;
+  if (!wid) {
+    model.group.visible = false;
+    return;
+  }
+  model.group.visible = true;
+
+  const mount = WEAPON_MOUNT_OFFSETS[wid];
+  // During FPV sniper bolt cycle, keep the weapon mesh at its idle/hip position
+  const ads = wid === 'sniper' && anim.state === 'BOLTING' ? 0 : anim.adsBlend;
+  const s = anim.sway;
+
+  // Base + ADS interpolation + sway + recoil + unequip lower
+  const unequipDrop = anim.state === 'UNEQUIPPING' ? -14.0 : 0.0;
+  const equipLift = anim.state === 'EQUIPPING' ? -4.0 : 0.0;
+  const px = VIEWMODEL_BASE_POS[0] + mount.adsPosition[0] * ads + (s.breathPosX + s.bobPosX) * 40;
+  const py = VIEWMODEL_BASE_POS[1] + mount.adsPosition[1] * ads + (s.breathPosY + s.bobPosY + s.landDipY) * 40 + unequipDrop + equipLift;
+  const pz = VIEWMODEL_BASE_POS[2] + mount.adsPosition[2] * ads + anim.recoilOffset.z * 40;
+
+  model.group.position.set(px, py, pz);
+  model.group.rotation.set(
+    s.breathRotX + s.lagRotX + anim.recoilOffset.x * 0.45,
+    VIEWMODEL_BASE_ROT_Y * (1 - ads) + s.breathRotY + s.lagRotY,
+    0,
+  );
+
+  // Muzzle flash toggle during active fire frame
+  if (model.muzzleFlash) {
+    model.muzzleFlash.visible = anim.state === 'FIRING';
+  }
+
+  // Reload magazine animation (0..0.4 out, 0.4..0.7 in, 0.7..0.85 bolt pull, 0.85..1 ready)
+  if (model.magazine && model.magRestPos && model.magRestRot) {
+    if (anim.state === 'RELOADING') {
+      const p = anim.reloadProgress;
+      let drop = 0;
+      if (p < 0.4) drop = (p / 0.4) * 14;
+      else if (p < 0.7) drop = (1 - (p - 0.4) / 0.3) * 14;
+      model.magazine.position.set(
+        model.magRestPos.x,
+        model.magRestPos.y - drop,
+        model.magRestPos.z,
+      );
+    } else {
+      model.magazine.position.copy(model.magRestPos);
+      model.magazine.rotation.copy(model.magRestRot);
+    }
+  }
+
+  // Bolt / slide / charging handle kick on fire or reload bolt pull (0.7..0.85)
+  const reloadBoltPull =
+    anim.state === 'RELOADING' && anim.reloadProgress >= 0.7 && anim.reloadProgress <= 0.85
+      ? Math.sin(((anim.reloadProgress - 0.7) / 0.15) * Math.PI)
+      : 0;
+  const kickBack = Math.max(anim.state === 'FIRING' ? 1 : 0, reloadBoltPull);
+  if (model.bolt) {
+    model.bolt.position.z = 2.8 + kickBack * 4.5;
+    model.bolt.rotation.z = anim.state === 'BOLTING' ? 0.85 : kickBack * 0.4;
+  }
+  if (model.slide && model.slideRestZ !== undefined) {
+    model.slide.position.z = model.slideRestZ + kickBack * 4.5;
+  }
+  if (model.chargingHandle && model.chargingRestZ !== undefined) {
+    model.chargingHandle.position.z = model.chargingRestZ + kickBack * 4.0;
+  }
+
 };

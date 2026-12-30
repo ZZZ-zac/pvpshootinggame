@@ -107,7 +107,6 @@ export class TrainingUI {
   private toastTimer = 0;
   private snapTimer = 0;
   private wasAccurate = false;
-  private damageArcTimer = 0;
   private lastSparkKey = '';
   private lastAliveKey = '';
   private lastElevTier = '';
@@ -478,17 +477,6 @@ export class TrainingUI {
     crosshair.style.setProperty('--bloom', `${Math.max(0, px).toFixed(2)}px`);
   }
 
-  showDamageDirection(angleDeg: number): void {
-    const arc = document.getElementById('damage-arc');
-    if (!arc) return;
-    arc.style.setProperty('--dmg-angle', `${angleDeg.toFixed(1)}deg`);
-    arc.classList.remove('active');
-    void arc.offsetWidth;
-    arc.classList.add('active');
-    window.clearTimeout(this.damageArcTimer);
-    this.damageArcTimer = window.setTimeout(() => arc.classList.remove('active'), 560);
-  }
-
   private updateSparkline(history: number[]): void {
     const key = history.map((v) => Math.round(v)).join(',');
     if (key === this.lastSparkKey) return;
@@ -529,7 +517,6 @@ export class TrainingUI {
     reactionLast: number | null; reactionBest: number | null; sessionMs: number; boltProgress: number;
     reactionHistory: number[];
     groups: GameSettings['groups']; modeKills: Record<TargetMode, number>; fps: number; hp: number;
-    katanaCharge?: { visible: boolean; progress: number; ready: boolean };
   }): void {
     const hp = Math.max(0, Math.min(100, Math.round(data.hp)));
     const hpVal = element('hp-value');
@@ -542,8 +529,6 @@ export class TrainingUI {
     hpFill.classList.toggle('hp-low', hp <= 25);
     const lowHpPulse = document.getElementById('low-hp-pulse');
     if (lowHpPulse) lowHpPulse.classList.toggle('active', hp > 0 && hp <= 30);
-    const katanaAura = document.getElementById('katana-aura');
-    if (katanaAura) katanaAura.classList.toggle('active', Boolean(data.katanaCharge?.ready));
 
     const magEl = element('ammo-mag');
     setText('ammo-mag', data.isMelee ? '∞' : String(data.ammo));
@@ -606,20 +591,6 @@ export class TrainingUI {
 
     for (const button of this.modeButtons) {
       button.classList.toggle('active', data.groups[button.dataset.mode as TargetMode].enabled);
-    }
-
-    const chargeEl = element('katana-charge');
-    const charge = data.katanaCharge;
-    if (charge && charge.visible) {
-      chargeEl.classList.remove('hidden');
-      chargeEl.classList.toggle('ready', charge.ready);
-      const pct = Math.round(Math.min(1, Math.max(0, charge.progress)) * 100);
-      element('katana-charge-fill').style.width = `${pct}%`;
-      setText('katana-charge-label', charge.ready ? '拔刀斬就緒 · 按 LMB' : '劍氣蓄力中');
-      setText('katana-charge-pct', `${pct}%`);
-    } else {
-      chargeEl.classList.add('hidden');
-      chargeEl.classList.remove('ready');
     }
 
     if (this.panelOpen) this.updateSparkline(data.reactionHistory);

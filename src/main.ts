@@ -19,16 +19,21 @@ import { InputManager, type InputEvent } from './core/input';
 import { loadKeybinds, saveKeybinds, type Keybinds } from './core/keybinds';
 import { Player } from './player/player';
 import { Weapon } from './player/weapon';
-import { buildGunModel, type GunModel } from './player/viewmodel';
+import { applyViewmodelWeaponPose, buildGunModel, type GunModel } from './player/viewmodel';
 import { createArena } from './world/arena';
 import { TargetSpawner } from './targets/spawner';
 import { computeSpreadDegrees, isShotAccurate, traceShot } from './combat/hitscan';
 import { TrainingUI } from './ui/hud';
+import { ProfilerHUD } from './ui/profilerHud';
+import { FixedObjectPool, POOL_SIZES } from './effects/pools';
 import { TrainingAudio } from './audio/sounds';
 import { PvPNetwork, getTeamSpawn } from './net/pvp';
 import { applyToonToObject } from './render/toon';
 import { ensureCheyanneLoaded, instantiateCheyanne, onCheyanneReady, STEP_UNITS, type CheyanneInstance } from './models/cheyanne';
 import { AnimationDevPanel } from './animation/devPanel';
+import { WeaponAnimator, type WeaponAnimId } from './animation/WeaponAnimator';
+import { SupportHandIKSolver } from './animation/supportHandIK';
+import { METERS_TO_UNITS } from './animation/clipContract';
 
 const app = document.getElementById('app')!;
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -73,7 +78,6 @@ let bobPhase = 0;
 let lastStepIndex = 0;
 let prevVelY = 0;
 let fovBump = 0;
-let lastAuraMoteAt = 0;
 let muzzleFlashUntil = 0;
 let camRoll = 0;
 let crosshairBloom = 0;
@@ -84,14 +88,6 @@ let fpsFrames = 0;
 let fpsLastSample = nowMs();
 let currentFps = 0;
 let lastHudUpdateAt = 0;
-const _qiRay = new THREE.Raycaster();
-const _qiHitPoint = new THREE.Vector3();
-const _qiPrevPos = new THREE.Vector3();
-const _qiWaveRight = new THREE.Vector3();
-const _qiWaveUp = new THREE.Vector3();
-const _qiImpactPos = new THREE.Vector3();
-const _tmpVecA = new THREE.Vector3();
-const _tmpVecB = new THREE.Vector3();
 const _camWorldPos = new THREE.Vector3();
 const _camWorldDir = new THREE.Vector3();
 const _tpvRay = new THREE.Raycaster();
@@ -104,6 +100,39 @@ const _tpvDir = new THREE.Vector3();
 let thirdPerson = false;
 let localCheyanne: CheyanneInstance | null = null;
 let localAnimDevPanel: AnimationDevPanel | null = null;
+const toWeaponAnimId = (id: WeaponId): WeaponAnimId =>
+  id === 'awp' ? 'sniper' : 'rifle';
+const weaponAnimator = new WeaponAnimator();
+const supportHandIK = new SupportHandIKSolver();
+weaponAnimator.equip(toWeaponAnimId('awp'));
+let waFirePressed = false;
+let waReloadPressed = false;
+let waPrevYaw = 0;
+let waPrevPitch = 0;
+const _waHandRPos = new THREE.Vector3();
+const _waSupportTarget = new THREE.Vector3();
+const _waRightGripTarget = new THREE.Vector3();
+const _tpvMuzzlePos = new THREE.Vector3();
+const TP_MUZZLE_OFFSETS: Record<WeaponId, readonly [number, number, number]> = {
+  awp: [0, 2.1, -53.6],
+  ak47: [0, 1.7, -38.0],
+  m4a1: [0, 1.6, -40.75],
+  m4a4: [0, 1.6, -36.25],
+  deagle: [0, 2.4, -13.25],
+};
+// Stationary test bot enemy (BLOCKING 5) — fires m4a1 straight along +Z every 1s
+let localPlayerHp = 100;
+let testBot: CheyanneInstance | null = null;
+const testBotWeaponAnim = new WeaponAnimator();
+testBotWeaponAnim.equip('rifle');
+let testBotFireTimer = 0;
+const TEST_BOT_POS = new THREE.Vector3(0, 0, -260);
+const TEST_BOT_FIRE_INTERVAL = 1.0;
+const _botHandRPos = new THREE.Vector3();
+const _botSupportTarget = new THREE.Vector3();
+const _botRightGripTarget = new THREE.Vector3();
+const _botMuzzlePos = new THREE.Vector3();
+const _botEndPos = new THREE.Vector3();
 let localMovePhase = 0;
 let localSmoothCrouch = 0;
 let localSmoothSpeed = 0;
@@ -128,12 +157,22 @@ onCheyanneReady(() => {
     localAnimDevPanel = new AnimationDevPanel(inst.animator);
     localAnimDevPanel.toggle(thirdPerson);
   }
+  if (!testBot) {
+    const bot = instantiateCheyanne();
+    if (bot) {
+      bot.root.position.copy(TEST_BOT_POS);
+      bot.root.rotation.y = Math.PI; // face +Z toward player spawn (0, 64, 0)
+      bot.root.visible = currentBay === 'main';
+      scene.add(bot.root);
+      testBot = bot;
+    }
+  }
 });
 
 // Visual bullet tracers, cover/target impact markers & ejected brass shell casings
-interface TracerEffect { line: THREE.Line; expiresAt: number }
-interface ImpactEffect { mesh: THREE.Mesh; expiresAt: number }
-interface DustPuffEffect { mesh: THREE.Mesh; vel: THREE.Vector3; bornAt: number; lifeMs: number; startScale: number; grow: number }
+interface TracerEffect { line: THREE.Line; poolIndex: number; expiresAt: number }
+interface ImpactEffect { mesh: THREE.Mesh; poolIndex: number; expiresAt: number }
+interface DustPuffEffect { mesh: THREE.Mesh; poolIndex: number; vel: THREE.Vector3; bornAt: number; lifeMs: number; startScale: number; grow: number }
 interface SparkStreakEffect { line: THREE.Line; vel: THREE.Vector3; bornAt: number; lifeMs: number }
 interface ShellEffect {
   mesh: THREE.Mesh;
@@ -153,13 +192,47 @@ const dustGeo = new THREE.SphereGeometry(3.2, 6, 6);
 const sparkMat = new THREE.MeshBasicMaterial({ color: 0xffd27a });
 const coverDecalMat = new THREE.MeshBasicMaterial({ color: 0x1a1d1f });
 const bloodMat = new THREE.MeshBasicMaterial({ color: 0xd9433a });
+const tracerPool = new FixedObjectPool<THREE.Line>(POOL_SIZES.tracers, () => {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+  const mat = new THREE.LineBasicMaterial({ color: 0xffe4a8, transparent: true, opacity: 0.72 });
+  const line = new THREE.Line(geo, mat);
+  line.visible = false;
+  line.frustumCulled = false;
+  scene.add(line);
+  return line;
+});
+const decalPool = new FixedObjectPool<THREE.Mesh>(POOL_SIZES.decals, () => {
+  const mesh = new THREE.Mesh(impactGeo, coverDecalMat);
+  mesh.visible = false;
+  scene.add(mesh);
+  return mesh;
+});
+const dustPool = new FixedObjectPool<THREE.Mesh>(POOL_SIZES.dust, () => {
+  const mat = new THREE.MeshBasicMaterial({ color: 0xcfc9bc, transparent: true, opacity: 0.42, depthWrite: false });
+  const mesh = new THREE.Mesh(dustGeo, mat);
+  mesh.visible = false;
+  scene.add(mesh);
+  return mesh;
+});
+let shellPeak = 0;
+let muzzlePeak = 0;
+const profilerHud = import.meta.env.DEV ? new ProfilerHUD(false) : null;
+let latestAnimStepMs = 0;
+if (profilerHud) {
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyP' || e.repeat) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    profilerHud.toggle();
+  });
+}
 const SHELL_SPECS: Record<WeaponId, { radius: number; length: number; color: number; speedRight: number; speedUp: number; backSpeed: number }> = {
   awp: { radius: 0.62, length: 3.8, color: 0xd6ab3c, speedRight: 95, speedUp: 115, backSpeed: 28 },
   ak47: { radius: 0.45, length: 2.8, color: 0xd4a942, speedRight: 135, speedUp: 125, backSpeed: 35 },
   m4a1: { radius: 0.36, length: 2.4, color: 0xcfae52, speedRight: 128, speedUp: 120, backSpeed: 30 },
   m4a4: { radius: 0.36, length: 2.4, color: 0xd4b24f, speedRight: 132, speedUp: 126, backSpeed: 32 },
   deagle: { radius: 0.6, length: 1.9, color: 0xe2be55, speedRight: 118, speedUp: 145, backSpeed: 40 },
-  katana: { radius: 0.1, length: 0.1, color: 0xd4dce3, speedRight: 0, speedUp: 0, backSpeed: 0 },
 };
 const shellGeos = Object.fromEntries(
   WEAPON_ORDER.map((id) => {
@@ -210,34 +283,55 @@ const spawnShell = (id: WeaponId): void => {
 };
 
 const spawnTracer = (start: THREE.Vector3, end: THREE.Vector3): void => {
-  const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
-  const mat = new THREE.LineBasicMaterial({ color: 0xffe4a8, transparent: true, opacity: 0.72 });
-  const line = new THREE.Line(geo, mat);
-  scene.add(line);
-  tracers.push({ line, expiresAt: nowMs() + 90 });
+  const slot = tracerPool.acquire();
+  if (!slot) return;
+  const line = slot.item;
+  const posAttr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+  posAttr.setXYZ(0, start.x, start.y, start.z);
+  posAttr.setXYZ(1, end.x, end.y, end.z);
+  posAttr.needsUpdate = true;
+  (line.material as THREE.LineBasicMaterial).opacity = 0.72;
+  line.visible = true;
+  tracers.push({ line, poolIndex: slot.index, expiresAt: nowMs() + 90 });
 };
 
 const spawnImpact = (point: THREE.Vector3, kind: 'hit' | 'cover'): void => {
   const now = nowMs();
-  const mesh = new THREE.Mesh(impactGeo, kind === 'hit' ? bloodMat : coverDecalMat);
-  mesh.position.copy(point);
-  scene.add(mesh);
-  impacts.push({ mesh, expiresAt: now + (kind === 'hit' ? 350 : 9000) });
+  const slot = decalPool.acquire();
+  if (slot) {
+    const mesh = slot.item;
+    mesh.material = kind === 'hit' ? bloodMat : coverDecalMat;
+    mesh.scale.setScalar(1);
+    mesh.position.copy(point);
+    mesh.visible = true;
+    impacts.push({ mesh, poolIndex: slot.index, expiresAt: now + (kind === 'hit' ? 350 : 9000) });
+  }
   if (kind === 'cover') {
-    const spark = new THREE.Mesh(impactGeo, sparkMat);
-    spark.scale.setScalar(1.3);
-    spark.position.copy(point);
-    scene.add(spark);
-    impacts.push({ mesh: spark, expiresAt: now + 110 });
+    const sparkSlot = decalPool.acquire();
+    if (sparkSlot) {
+      const spark = sparkSlot.item;
+      spark.material = sparkMat;
+      spark.scale.setScalar(1.3);
+      spark.position.copy(point);
+      spark.visible = true;
+      impacts.push({ mesh: spark, poolIndex: sparkSlot.index, expiresAt: now + 110 });
+    }
 
-    // Brief dust puffs on cover/concrete/shield hits
+    // Brief pooled dust puffs on cover/concrete/shield hits
     for (let i = 0; i < 3; i++) {
-      const dm = new THREE.MeshBasicMaterial({ color: 0xcfc9bc, transparent: true, opacity: 0.42, depthWrite: false });
-      const puff = new THREE.Mesh(dustGeo, dm);
-      puff.position.copy(point).add(new THREE.Vector3((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3));
-      scene.add(puff);
+      const dustSlot = dustPool.acquire();
+      if (!dustSlot) break;
+      const puff = dustSlot.item;
+      (puff.material as THREE.MeshBasicMaterial).opacity = 0.42;
+      puff.position.set(
+        point.x + (Math.random() - 0.5) * 3,
+        point.y + (Math.random() - 0.5) * 3,
+        point.z + (Math.random() - 0.5) * 3,
+      );
+      puff.visible = true;
       dustPuffs.push({
         mesh: puff,
+        poolIndex: dustSlot.index,
         vel: new THREE.Vector3((Math.random() - 0.5) * 28, 12 + Math.random() * 24, (Math.random() - 0.5) * 28),
         bornAt: now,
         lifeMs: 320 + Math.random() * 180,
@@ -354,16 +448,6 @@ const pvp = new PvPNetwork(scene, {
   },
   onLocalHit: (msg) => {
     if (!pvp.localAlive) return;
-    const attacker = pvp.getAvatar(msg.fromId);
-    if (attacker) {
-      const dx = attacker.group.position.x - player.position.x;
-      const dz = attacker.group.position.z - player.position.z;
-      const worldAngle = Math.atan2(dx, dz);
-      const forwardAngle = Math.atan2(-Math.sin(player.yaw), -Math.cos(player.yaw));
-      let relDeg = ((forwardAngle - worldAngle) * 180) / Math.PI;
-      relDeg = ((((relDeg + 180) % 360) + 360) % 360) - 180;
-      ui.showDamageDirection(relDeg);
-    }
     pvp.localHp = Math.max(0, pvp.localHp - msg.damage);
     if (pvp.localHp <= 0 || msg.killed) {
       fireHeld = false;
@@ -446,32 +530,6 @@ const cycleBay = (): void => {
   switchBay(next.id);
 };
 
-let lastGunId: WeaponId = 'awp';
-// Katana (武士刀) Iaijutsu state:
-// Default stance is sheathed on the left side (hilt forward) with boosted move speed (340 u/s).
-// Pressing LMB triggers 拔刀斬: Slash 1 (left→right) immediately, Slash 2 (right→left) after 0.5s,
-// each launching a blue sword-qi wave at 500 u/s dealing 50 fixed damage, then returning to sheathed stance.
-const KATANA_SLASH2_DELAY_MS = 500;
-const KATANA_COMBO_MS = 1020;
-const KATANA_CHARGE_MS = 1000;
-const KATANA_CHARGED_SPEED = 380;
-const KATANA_MELEE_RANGE = 120;
-const KATANA_MELEE_MS = 380;
-const SWORD_QI_SPEED = 500;
-const SWORD_QI_DAMAGE = 50;
-const SWORD_QI_LIFETIME_MS = 1400;
-const SWORD_QI_HALF_WIDTH = 44;
-const SWORD_QI_HALF_HEIGHT = 28;
-let katanaComboStart = 0;
-let katanaSlash2Fired = false;
-let katanaChargeStart = 0;
-let katanaCharged = false;
-let katanaChargeReadyPlayed = false;
-let katanaMeleeStart = 0;
-let katanaMeleeDir: 0 | 1 | 2 = 0;
-let katanaMeleeNextIndex: 0 | 1 | 2 = 0;
-let katanaInspectStart = 0;
-const KATANA_INSPECT_MS = 1600;
 let gunInspectStart = 0;
 const GUN_INSPECT_DURATIONS: Partial<Record<WeaponId, number>> = {
   awp: 3400,
@@ -489,320 +547,24 @@ let vmPrevYaw = 0;
 let vmPrevPitch = 0;
 let vmWasGrounded = true;
 
-interface SwordQiWave {
-  group: THREE.Group;
-  light: THREE.PointLight;
-  mats: THREE.MeshBasicMaterial[];
-  baseOpacities: number[];
-  sparkPoints: THREE.Points;
-  sparkMat: THREE.PointsMaterial;
-  pos: THREE.Vector3;
-  vel: THREE.Vector3;
-  dir: THREE.Vector3;
-  bornAt: number;
-  expiresAt: number;
-  hitTargetIds: Set<number>;
-  hitPvpIds: Set<string>;
-}
-interface QiParticle {
-  mesh: THREE.Mesh;
-  vel: THREE.Vector3;
-  bornAt: number;
-  lifeMs: number;
-  baseScale: number;
-  grow: number;
-  spinZ: number;
-  baseOpacity: number;
-}
-const swordQiWaves: SwordQiWave[] = [];
-const qiParticles: QiParticle[] = [];
-const qiLight = new THREE.PointLight(0x3ec8ff, 0, 260);
-qiLight.position.set(0, -4, -36);
-player.camera.add(qiLight);
-let qiFlashUntil = 0;
-
-// Procedural crescent energy-wave texture: razor-white leading edge → electric cyan → tapered sapphire tail
-const makeSwordQiTexture = (): THREE.CanvasTexture => {
-  const w = 512;
-  const h = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, w, h);
-
-  // Soft outer sapphire-blue aura
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0.0, 'rgba(255,255,255,0)');
-  grad.addColorStop(0.09, 'rgba(235,252,255,1)');
-  grad.addColorStop(0.22, 'rgba(85,222,255,0.95)');
-  grad.addColorStop(0.48, 'rgba(22,148,255,0.62)');
-  grad.addColorStop(0.80, 'rgba(10,72,220,0.18)');
-  grad.addColorStop(1.0, 'rgba(8,36,140,0)');
-
-  ctx.save();
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.moveTo(0, h * 0.62);
-  ctx.quadraticCurveTo(w * 0.5, -h * 0.14, w, h * 0.62);
-  ctx.quadraticCurveTo(w * 0.5, h * 0.36, 0, h * 0.62);
-  ctx.closePath();
-  ctx.fill();
-
-  // Razor-sharp white-cyan core edge
-  ctx.strokeStyle = 'rgba(240,253,255,0.98)';
-  ctx.lineWidth = 8;
-  ctx.shadowColor = '#38d2ff';
-  ctx.shadowBlur = 18;
-  ctx.beginPath();
-  ctx.moveTo(w * 0.04, h * 0.59);
-  ctx.quadraticCurveTo(w * 0.5, -h * 0.08, w * 0.96, h * 0.59);
-  ctx.stroke();
-
-  // Wispy speed streaks peeling off the trailing edge
-  ctx.shadowBlur = 0;
-  for (let i = 0; i < 26; i++) {
-    const t = 0.08 + (i / 25) * 0.84;
-    const x = t * w;
-    const archY = h * 0.62 * (1 - Math.sin(t * Math.PI)) + Math.sin(t * Math.PI) * (h * 0.10);
-    const len = (24 + ((i * 37) % 72)) * Math.sin(t * Math.PI);
-    const sg = ctx.createLinearGradient(x, archY, x, archY + len);
-    sg.addColorStop(0, i % 3 === 0 ? 'rgba(200,248,255,0.72)' : 'rgba(30,175,255,0.52)');
-    sg.addColorStop(1, 'rgba(10,60,200,0)');
-    ctx.fillStyle = sg;
-    ctx.fillRect(x - 1.5, archY, 3, len);
-  }
-  ctx.restore();
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
-};
-
-const swordQiTex = makeSwordQiTexture();
-const qiSparkGeo = new THREE.OctahedronGeometry(1.5, 0);
-const qiRingGeo = new THREE.RingGeometry(10, 15, 28);
-const qiSlashRibbonGeo = new THREE.PlaneGeometry(92, 16);
-
-const spawnQiBurst = (pos: THREE.Vector3, quat: THREE.Quaternion, scale = 1): void => {
-  const now = nowMs();
-  // Expanding electric-blue shockwave ring
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: 0x72e4ff,
-    transparent: true,
-    opacity: 0.9,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const ring = new THREE.Mesh(qiRingGeo, ringMat);
-  ring.position.copy(pos);
-  ring.quaternion.copy(quat);
-  scene.add(ring);
-  qiParticles.push({
-    mesh: ring,
-    vel: new THREE.Vector3(),
-    bornAt: now,
-    lifeMs: 260,
-    baseScale: 0.65 * scale,
-    grow: 3.1 * scale,
-    spinZ: 0,
-    baseOpacity: 0.9,
-  });
-
-  // Radial blue energy shards
-  const count = 8;
-  for (let i = 0; i < count; i++) {
-    const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
-    const mat = new THREE.MeshBasicMaterial({
-      color: i % 2 === 0 ? 0xe8fbff : 0x1ea7ff,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const shard = new THREE.Mesh(qiSparkGeo, mat);
-    shard.position.copy(pos);
-    scene.add(shard);
-    const spd = (140 + Math.random() * 190) * scale;
-    const vel = new THREE.Vector3(Math.cos(angle) * spd, Math.sin(angle) * spd, (Math.random() - 0.5) * 90);
-    vel.applyQuaternion(quat);
-    qiParticles.push({
-      mesh: shard,
-      vel,
-      bornAt: now,
-      lifeMs: 240 + Math.random() * 140,
-      baseScale: (0.8 + Math.random() * 0.9) * scale,
-      grow: -0.75 * scale,
-      spinZ: (Math.random() - 0.5) * 14,
-      baseOpacity: 0.95,
-    });
-  }
-};
-
-const buildSwordQiMesh = (tiltRad: number): { group: THREE.Group; light: THREE.PointLight; mats: THREE.MeshBasicMaterial[]; baseOpacities: number[]; sparkPoints: THREE.Points; sparkMat: THREE.PointsMaterial } => {
-  const g = new THREE.Group();
-  const arc = new THREE.Group();
-  const mats: THREE.MeshBasicMaterial[] = [];
-  const baseOpacities: number[] = [];
-
-  const addLayer = (w: number, h: number, y: number, z: number, rx: number, color: number, opacity: number): void => {
-    const mat = new THREE.MeshBasicMaterial({
-      map: swordQiTex,
-      color,
-      transparent: true,
-      opacity,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-    mesh.position.set(0, y, z);
-    mesh.rotation.x = rx;
-    arc.add(mesh);
-    mats.push(mat);
-    baseOpacities.push(opacity);
-  };
-
-  // 1. Razor-bright white-cyan main horizontal crescent blade
-  addLayer(92, 46, 0, -4, -Math.PI / 2, 0xffffff, 0.98);
-  // 2. Slightly angled upper/lower wings so the crescent looks thick & volumetric from all angles
-  addLayer(96, 48, 0.8, 0, -Math.PI / 2 + 0.24, 0x7ce6ff, 0.68);
-  addLayer(96, 48, -0.8, 0, -Math.PI / 2 - 0.24, 0x1ea7ff, 0.68);
-  // 3. Trailing deep-sapphire energy wake
-  addLayer(108, 60, 0, 14, -Math.PI / 2, 0x1c78ff, 0.48);
-
-  // Trailing glowing energy spark motes riding the crescent arc
-  const sparkCount = 22;
-  const sparkPositions = new Float32Array(sparkCount * 3);
-  for (let i = 0; i < sparkCount; i++) {
-    const t = i / (sparkCount - 1);
-    const ang = (t - 0.5) * Math.PI * 0.88;
-    const r = 34 + (Math.random() - 0.5) * 14;
-    sparkPositions[i * 3] = Math.sin(ang) * r * 1.15;
-    sparkPositions[i * 3 + 1] = (Math.random() - 0.5) * 12;
-    sparkPositions[i * 3 + 2] = (1 - Math.cos(ang)) * r * 0.7 + Math.random() * 20;
-  }
-  const sparkGeo = new THREE.BufferGeometry();
-  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPositions, 3));
-  const sparkMat = new THREE.PointsMaterial({
-    color: 0xaef2ff,
-    size: 3.4,
-    transparent: true,
-    opacity: 0.9,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
-  arc.add(sparkPoints);
-
-  arc.rotation.z = tiltRad;
-  g.add(arc);
-
-  // Dynamic blue light casting glow on nearby floors & walls as the wave flies
-  const light = new THREE.PointLight(0x2ebdff, 5.5, 220);
-  light.position.set(0, 2, -6);
-  g.add(light);
-  return { group: g, light, mats, baseOpacities, sparkPoints, sparkMat };
-};
-
-const spawnSwordQi = (slashIndex: 0 | 1): void => {
-  player.syncCamera(1);
-  const origin = player.camera.getWorldPosition(new THREE.Vector3());
-  const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(player.camera.quaternion).normalize();
-  const spawnPos = origin.clone().addScaledVector(forward, 34);
-  // Slash 1 (left→right): slight upward-right tilt; Slash 2 (right→left): mirrored tilt
-  const tiltRad = slashIndex === 0 ? -0.26 : 0.26;
-  const { group, light, mats, baseOpacities, sparkPoints, sparkMat } = buildSwordQiMesh(tiltRad);
-  group.position.copy(spawnPos);
-  group.quaternion.copy(player.camera.quaternion);
-  scene.add(group);
-  const now = nowMs();
-  swordQiWaves.push({
-    group,
-    light,
-    mats,
-    baseOpacities,
-    sparkPoints,
-    sparkMat,
-    pos: spawnPos,
-    vel: forward.clone().multiplyScalar(SWORD_QI_SPEED),
-    dir: forward,
-    bornAt: now,
-    expiresAt: now + SWORD_QI_LIFETIME_MS,
-    hitTargetIds: new Set(),
-    hitPvpIds: new Set(),
-  });
-
-  // Instant first-person blue slash flash ribbon + launch light pulse
-  qiFlashUntil = now + 165;
-  const ribbonMat = new THREE.MeshBasicMaterial({
-    map: swordQiTex,
-    color: 0xbaf2ff,
-    transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const ribbon = new THREE.Mesh(qiSlashRibbonGeo, ribbonMat);
-  ribbon.position.copy(origin).addScaledVector(forward, 40);
-  ribbon.quaternion.copy(player.camera.quaternion);
-  ribbon.rotateZ(tiltRad);
-  scene.add(ribbon);
-  qiParticles.push({
-    mesh: ribbon,
-    vel: forward.clone().multiplyScalar(90),
-    bornAt: now,
-    lifeMs: 185,
-    baseScale: 0.9,
-    grow: 0.85,
-    spinZ: slashIndex === 0 ? -0.18 : 0.18,
-    baseOpacity: 0.92,
-  });
-
-  fovBump += 1.6;
-  slashNudgeX += slashIndex === 0 ? 1.4 : -1.4;
-  slashNudgeY += 0.35;
-  audio.shot('katana');
-  stats.shots++;
-};
-
-const disposeSwordQi = (w: SwordQiWave): void => {
-  scene.remove(w.group);
-  w.group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
-      // Shared canvas texture stays alive; only dispose per-wave geometries/materials
-      obj.geometry.dispose();
-      (obj.material as THREE.Material).dispose();
-    }
-  });
-};
 
 const switchWeapon = (id: WeaponId): void => {
   if (weapon.def.id === id) return;
-  if (weapon.def.id !== 'katana') lastGunId = weapon.def.id;
   player.camera.remove(gunModel.group);
   weapon = weapons[id];
   weapon.draw(); // CS2-style deploy timer & unscope on switch
   fireHeld = false;
-  katanaComboStart = 0;
-  katanaSlash2Fired = false;
-  katanaChargeStart = 0;
-  katanaCharged = false;
-  katanaChargeReadyPlayed = false;
-  katanaMeleeStart = 0;
-  katanaMeleeNextIndex = 0;
-  katanaInspectStart = 0;
   gunInspectStart = 0;
   audio.cancelInspect();
   player.resetRecoil();
   player.maxSpeed = weapon.currentMaxSpeed;
   gunModel = buildGunModel(id);
   player.camera.add(gunModel.group);
+  const nextAnimId = toWeaponAnimId(id);
+  const sameClass = weaponAnimator.weaponId === nextAnimId;
+  weaponAnimator.equip(nextAnimId, { fast: sameClass });
   ui.setWeapon(id);
-  if (id === 'katana') audio.katanaDraw();
-  else audio.weaponSwitch();
+  audio.weaponSwitch();
 };
 
 const toggleThirdPerson = (): void => {
@@ -819,11 +581,6 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (active && !ui.isPanelOpen) toggleThirdPerson();
 });
-
-const toggleKnife = (): void => {
-  if (weapon.def.id === 'katana') switchWeapon(lastGunId);
-  else switchWeapon('katana');
-};
 
 const cycleWeapon = (): void => {
   const next = WEAPON_ORDER[(WEAPON_ORDER.indexOf(weapon.def.id) + 1) % WEAPON_ORDER.length];
@@ -845,15 +602,7 @@ const advanceTo = (time: number): void => {
   const target = Math.max(simulationTime, time);
   const dt = (target - simulationTime) / 1000;
   if (dt > 0) {
-    if (weapon.def.melee && katanaCharged) {
-      player.maxSpeed = KATANA_CHARGED_SPEED;
-    } else if (weapon.def.melee && katanaChargeStart > 0) {
-      player.maxSpeed = 0;
-      player.velocity.x = 0;
-      player.velocity.z = 0;
-    } else {
-      player.maxSpeed = weapon.currentMaxSpeed;
-    }
+    player.maxSpeed = weapon.currentMaxSpeed;
     player.advance(dt);
     weapon.update(dt);
     simulationTime = target;
@@ -862,163 +611,26 @@ const advanceTo = (time: number): void => {
   }
 };
 
-const performKatanaMeleeSlash = (): void => {
-  const now = nowMs();
-  if (katanaMeleeStart > 0 && now - katanaMeleeStart < KATANA_MELEE_MS) return;
-  player.syncCamera(1);
-  spawner.setTime(simulationTime, settings);
-  const origin = player.camera.getWorldPosition(new THREE.Vector3());
-  const aimQuat = player.camera.quaternion;
-  const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(aimQuat).normalize();
-  katanaMeleeStart = now;
-  katanaMeleeDir = katanaMeleeNextIndex;
-  katanaMeleeNextIndex = ((katanaMeleeNextIndex + 1) % 3) as 0 | 1 | 2;
-  katanaInspectStart = 0;
-  if (katanaMeleeDir === 0) {
-    slashNudgeX += 1.25;
-  } else if (katanaMeleeDir === 1) {
-    slashNudgeX -= 1.15;
-    slashNudgeY += 0.7;
-  } else {
-    slashNudgeY -= 1.3;
+
+const triggerReload = (): boolean => {
+  if (weapon.reload()) {
+    waReloadPressed = true;
+    gunInspectStart = 0;
+    audio.cancelInspect();
+    audio.reload(weapon.def.id);
+    return true;
   }
-  stats.shots++;
-  audio.shot('katana');
-
-  const ARC_COS = 0.35; // ~139° wide horizontal/forward cleave cone
-  const MAX_DIST = KATANA_MELEE_RANGE;
-  const hitTargetIds = new Set<number>();
-  const hitPvpIds = new Set<string>();
-  const coverRay = new THREE.Raycaster();
-  const targetPos = new THREE.Vector3();
-  const toTarget = new THREE.Vector3();
-  let hitCount = 0;
-  let anyKilled = false;
-
-  const isInMeleeArc = (mesh: THREE.Object3D): { ok: boolean; dist: number; point: THREE.Vector3 } => {
-    mesh.getWorldPosition(targetPos);
-    toTarget.subVectors(targetPos, origin);
-    const dist = toTarget.length();
-    if (dist > MAX_DIST) return { ok: false, dist, point: targetPos };
-    if (dist > 1) {
-      const dir = toTarget.clone().divideScalar(dist);
-      if (forward.dot(dir) < ARC_COS) return { ok: false, dist, point: targetPos };
-      // Prevent slashing through solid cover
-      coverRay.set(origin, dir);
-      coverRay.near = 0;
-      coverRay.far = dist;
-      if (coverRay.intersectObjects(coverMeshes, false).length > 0) return { ok: false, dist, point: targetPos };
-    }
-    return { ok: true, dist, point: targetPos.clone() };
-  };
-
-  // Hit ALL training targets inside the cleave arc (AoE)
-  for (const mesh of spawner.getHitboxMeshes()) {
-    const target = mesh.userData.target as import('./targets/target').Target | undefined;
-    const part = (mesh.userData.hitbox as HitboxName | undefined) ?? 'chest';
-    if (!target || !target.alive || hitTargetIds.has(target.id)) continue;
-    const check = isInMeleeArc(mesh);
-    if (!check.ok) continue;
-    hitTargetIds.add(target.id);
-    hitCount++;
-    stats.hits++;
-    spawnImpact(check.point, 'hit');
-    const damage = target.applyDamage(SWORD_QI_DAMAGE, simulationTime);
-    if (damage.killed) {
-      anyKilled = true;
-      stats.kills++;
-      stats.streak++;
-      stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
-      modeKills[target.mode]++;
-      stats.score += 100;
-      ui.pushKillFeed('You', 'Katana', 'Bot', false, true);
-      if (stats.streak >= 2) audio.multiKill(stats.streak);
-      if (stats.streak === 3 || stats.streak === 5 || stats.streak === 10) ui.toast(`連殺 ${stats.streak} 擊！`);
-    } else {
-      stats.score += 10;
-    }
-    ui.showShot({ ...damage, part, qi: true });
-    if (damage.reactionMs !== undefined) {
-      reactionTimes.push(damage.reactionMs);
-      bestReaction = Math.min(bestReaction, damage.reactionMs);
-      ui.toast(`反應 ${Math.round(damage.reactionMs)}ms · 最佳 ${Math.round(bestReaction)}ms`);
-    }
-  }
-
-  // Hit ALL remote PvP players inside the cleave arc (AoE)
-  if (pvp.connected) {
-    for (const mesh of pvp.getHitboxMeshes()) {
-      const pvpId = mesh.userData.pvpId as string | undefined;
-      const part = (mesh.userData.hitbox as HitboxName | undefined) ?? 'chest';
-      if (!pvpId || hitPvpIds.has(pvpId)) continue;
-      const avatar = pvp.getAvatar(pvpId);
-      if (!avatar || !avatar.alive) continue;
-      const check = isInMeleeArc(mesh);
-      if (!check.ok) continue;
-      hitPvpIds.add(pvpId);
-      hitCount++;
-      stats.hits++;
-      const dmg = SWORD_QI_DAMAGE;
-      const killed = avatar.hp - dmg <= 0;
-      if (killed) anyKilled = true;
-      spawnImpact(check.point, 'hit');
-      pvp.sendHit(pvpId, dmg, part, killed);
-      ui.showShot({ damage: dmg, killed, part, qi: true });
-      if (killed) {
-        stats.kills++;
-        stats.streak++;
-        stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
-        stats.score += 100;
-        ui.pushKillFeed('You', 'Katana', avatar.name, false, true);
-        if (stats.streak >= 2) audio.multiKill(stats.streak);
-        ui.toast(`近戰擊殺 ${avatar.name}！`);
-      }
-    }
-  }
-
-  if (hitCount > 0) {
-    if (anyKilled) hitstopUntil = nowMs() + 30;
-    audio.hit(anyKilled, false);
-  } else {
-    coverRay.set(origin, forward);
-    coverRay.near = 0;
-    coverRay.far = KATANA_MELEE_RANGE;
-    const coverHits = coverRay.intersectObjects(coverMeshes, false);
-    if (coverHits.length > 0) spawnImpact(coverHits[0].point, 'cover');
-    stats.streak = 0;
-    ui.showMiss();
-  }
+  return false;
 };
 
 const fire = (): void => {
   if (!weapon.canFire) {
-    if (!weapon.def.melee && weapon.ammo === 0 && weapon.phase === 'EMPTY') {
+    if (weapon.ammo === 0 && weapon.phase === 'EMPTY') {
       audio.dryFire();
     }
     return;
   }
   if (pvp.connected && !pvp.localAlive) return;
-  const isMelee = Boolean(weapon.def.melee);
-  if (isMelee) {
-    if (katanaComboStart > 0) return;
-    if (katanaCharged) {
-      // Consume completed charge: reset speed back to 260 u/s and unleash dual 拔刀斬 with Blue Sword Qi
-      katanaCharged = false;
-      katanaChargeStart = 0;
-      katanaChargeReadyPlayed = false;
-      player.maxSpeed = weapon.currentMaxSpeed;
-      katanaComboStart = nowMs();
-      katanaSlash2Fired = false;
-      katanaMeleeStart = 0;
-      katanaInspectStart = 0;
-      weapon.fire();
-      spawnSwordQi(0);
-    } else if (katanaChargeStart === 0) {
-      // Uncharged: close-range melee slash only (no sword qi)
-      performKatanaMeleeSlash();
-    }
-    return;
-  }
   const scopedShot = weapon.visualScoped;
   gunInspectStart = 0;
   audio.cancelInspect();
@@ -1027,6 +639,7 @@ const fire = (): void => {
   const origin = player.camera.getWorldPosition(new THREE.Vector3());
   const aimQuat = player.prepareShotRecoil(weapon.def.recoil, weapon.def.bolt);
   weapon.fire();
+  waFirePressed = true;
   stats.shots++;
   boltSoundPlayed = false;
   muzzleFlashUntil = nowMs() + 55;
@@ -1049,16 +662,26 @@ const fire = (): void => {
     scopedShot,
   );
   // Advance spray index & apply camera kick for the shot just fired
-  if (!isMelee) player.addRecoil(scopedShot, weapon.def.recoil, weapon.def.bolt);
+  player.addRecoil(scopedShot, weapon.def.recoil, weapon.def.bolt);
 
-  // Compute tracer origin slightly offset from the gun barrel when unscoped
-  if (!scopedShot && !isMelee) {
-    const barrelOffset = new THREE.Vector3(11, -9, -28).applyQuaternion(player.camera.quaternion).add(origin);
-    spawnTracer(barrelOffset, result.point);
+  // Compute visual tracer origin without altering traceShot() ballistics/trajectory:
+  // - TPV: start from the actual 3D TP rifle muzzle tip in world space
+  // - FPV: keep the existing camera-relative barrel offset
+  if (!scopedShot) {
+    if (thirdPerson && localCheyanne?.rifle && localCheyanne.rifle.visible) {
+      const [mx, my, mz] = TP_MUZZLE_OFFSETS[weapon.def.id];
+      localCheyanne.rifle.updateMatrixWorld(true);
+      _tpvMuzzlePos.set(mx, my, mz);
+      localCheyanne.rifle.localToWorld(_tpvMuzzlePos);
+      spawnTracer(_tpvMuzzlePos, result.point);
+    } else {
+      const barrelOffset = new THREE.Vector3(11, -9, -28).applyQuaternion(player.camera.quaternion).add(origin);
+      spawnTracer(barrelOffset, result.point);
+    }
   }
   // Broadcast shot tracer to connected PvP friends
   if (pvp.connected) {
-    if (!isMelee) pvp.sendShot(origin.x, origin.y, origin.z, result.point.x, result.point.y, result.point.z, weapon.def.id);
+    pvp.sendShot(origin.x, origin.y, origin.z, result.point.x, result.point.y, result.point.z, weapon.def.id);
     // Raycast against remote PvP player hitboxes
     const pvpMeshes = pvp.getHitboxMeshes();
     if (pvpMeshes.length > 0) {
@@ -1088,14 +711,14 @@ const fire = (): void => {
             if (stats.streak >= 2) audio.multiKill(stats.streak);
             ui.toast(`擊殺 ${avatar.name}${part === 'head' ? ' (HS)' : ''}！`);
           }
-          if (!weapon.def.bolt && !isMelee) spawnShell(weapon.def.id);
+          if (!weapon.def.bolt) spawnShell(weapon.def.id);
           return;
         }
       }
     }
   }
   // Non-bolt guns eject their brass casing immediately on firing (AWP ejects on bolt pull)
-  if (!weapon.def.bolt && !isMelee) {
+  if (!weapon.def.bolt) {
     spawnShell(weapon.def.id);
   }
 
@@ -1141,26 +764,18 @@ const handleEvent = (event: InputEvent): void => {
       else player.setKey(event.code, event.down);
       break;
     case 'scope':
-      if (weapon.def.melee) {
-        if (weapon.phase === 'READY') {
-          katanaInspectStart = nowMs();
-          audio.katanaDraw();
-        }
-      } else if (weapon.toggleScope()) {
+      if (weapon.toggleScope()) {
         gunInspectStart = 0;
         audio.cancelInspect();
         audio.scope();
       }
       break;
     case 'reload':
-      if (!weapon.def.melee && weapon.reload()) {
-        gunInspectStart = 0;
-        audio.cancelInspect();
-        audio.reload(weapon.def.id);
-      }
+      triggerReload();
       break;
     case 'fireDown':
       fireHeld = true;
+      waFirePressed = true;
       fire();
       break;
     case 'panel':
@@ -1184,38 +799,13 @@ const handleEvent = (event: InputEvent): void => {
       cycleWeapon();
       break;
     case 'knife':
-      toggleKnife();
+    case 'chargeDown':
+    case 'chargeUp':
       break;
     case 'inspect':
-      if (weapon.def.melee) {
-        if (weapon.phase === 'READY' && katanaComboStart === 0 && katanaChargeStart === 0) {
-          katanaInspectStart = nowMs();
-          audio.katanaDraw();
-        }
-      } else if (weapon.phase === 'READY' && !weapon.visualScoped) {
+      if (weapon.phase === 'READY' && !weapon.visualScoped) {
         gunInspectStart = nowMs();
         audio.inspect(weapon.def.id);
-      }
-      break;
-    case 'chargeDown':
-      if (weapon.def.melee && weapon.phase === 'READY' && katanaComboStart === 0 && !katanaCharged && katanaChargeStart === 0) {
-        katanaChargeStart = nowMs();
-        katanaChargeReadyPlayed = false;
-        katanaInspectStart = 0;
-      }
-      break;
-    case 'chargeUp':
-      if (katanaChargeStart > 0) {
-        if (nowMs() - katanaChargeStart >= KATANA_CHARGE_MS) {
-          // Charge complete: keep katanaCharged=true so player can move freely at 380 u/s and fire with LMB
-          katanaCharged = true;
-          katanaChargeStart = 0;
-        } else {
-          // Released too early (<1s): cancel charge and restore normal speed
-          katanaChargeStart = 0;
-          katanaChargeReadyPlayed = false;
-          player.maxSpeed = weapon.currentMaxSpeed;
-        }
       }
       break;
     case 'fireUp':
@@ -1238,25 +828,14 @@ const simulateTick = (start: number, end: number): void => {
     advanceTo(end);
   }
   if (fireHeld && weapon.def.auto) fire();
-  else if (
-    fireHeld &&
-    weapon.def.melee &&
-    weapon.phase === 'READY' &&
-    !katanaCharged &&
-    katanaChargeStart === 0 &&
-    katanaComboStart === 0 &&
-    (katanaMeleeStart === 0 || nowMs() - katanaMeleeStart >= KATANA_MELEE_MS)
-  ) {
-    fire();
-  }
   if (weapon.phase === 'BOLT' && weapon.progress > 0.55 && !boltSoundPlayed) {
     audio.bolt(weapon.def.id);
     spawnShell(weapon.def.id);
     boltSoundPlayed = true;
   }
   if (weapon.phase !== 'BOLT') boltSoundPlayed = false;
-  if (settings.infiniteAmmo && weapon.ammo === 0 && weapon.phase === 'EMPTY' && !weapon.def.melee) {
-    if (weapon.reload()) audio.reload(weapon.def.id);
+  if (settings.infiniteAmmo && weapon.ammo === 0 && weapon.phase === 'EMPTY') {
+    triggerReload();
   }
 };
 
@@ -1278,9 +857,8 @@ const updateEffects = (now: number, dt: number): void => {
   for (let i = tracers.length - 1; i >= 0; i--) {
     const t = tracers[i];
     if (now >= t.expiresAt) {
-      scene.remove(t.line);
-      t.line.geometry.dispose();
-      (t.line.material as THREE.Material).dispose();
+      t.line.visible = false;
+      tracerPool.release(t.poolIndex);
       tracers.splice(i, 1);
     } else {
       const mat = t.line.material as THREE.LineBasicMaterial;
@@ -1289,7 +867,8 @@ const updateEffects = (now: number, dt: number): void => {
   }
   for (let i = impacts.length - 1; i >= 0; i--) {
     if (now >= impacts[i].expiresAt) {
-      scene.remove(impacts[i].mesh);
+      impacts[i].mesh.visible = false;
+      decalPool.release(impacts[i].poolIndex);
       impacts.splice(i, 1);
     }
   }
@@ -1297,8 +876,8 @@ const updateEffects = (now: number, dt: number): void => {
     const d = dustPuffs[i];
     const age = (now - d.bornAt) / d.lifeMs;
     if (age >= 1) {
-      scene.remove(d.mesh);
-      (d.mesh.material as THREE.Material).dispose();
+      d.mesh.visible = false;
+      dustPool.release(d.poolIndex);
       dustPuffs.splice(i, 1);
       continue;
     }
@@ -1320,32 +899,6 @@ const updateEffects = (now: number, dt: number): void => {
     sp.vel.y -= CS2.gravity * 0.45 * dt;
     sp.line.position.addScaledVector(sp.vel, dt);
     (sp.line.material as THREE.LineBasicMaterial).opacity = 0.95 * (1 - age);
-  }
-  // Subtle trailing cyan spark motes while Katana sword-qi charge is ready (380 u/s)
-  if (weapon.def.melee && katanaCharged && now - lastAuraMoteAt > 95) {
-    lastAuraMoteAt = now;
-    const mat = new THREE.MeshBasicMaterial({
-      color: Math.random() > 0.35 ? 0x72e4ff : 0xe8fbff,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const mote = new THREE.Mesh(qiSparkGeo, mat);
-    _tmpVecA.set(-18 + (Math.random() - 0.5) * 6, -15 + (Math.random() - 0.5) * 4, -22 + (Math.random() - 0.5) * 6);
-    _tmpVecA.applyQuaternion(player.camera.quaternion).add(player.camera.getWorldPosition(_tmpVecB));
-    mote.position.copy(_tmpVecA);
-    scene.add(mote);
-    qiParticles.push({
-      mesh: mote,
-      vel: new THREE.Vector3((Math.random() - 0.5) * 18, 28 + Math.random() * 26, (Math.random() - 0.5) * 18),
-      bornAt: now,
-      lifeMs: 260 + Math.random() * 140,
-      baseScale: 0.42 + Math.random() * 0.35,
-      grow: -0.35,
-      spinZ: (Math.random() - 0.5) * 8,
-      baseOpacity: 0.85,
-    });
   }
   for (let i = shells.length - 1; i >= 0; i--) {
     const s = shells[i];
@@ -1379,167 +932,6 @@ const updateEffects = (now: number, dt: number): void => {
     s.mesh.scale.setScalar(remaining < 800 ? Math.max(0.01, remaining / 800) : 1);
   }
 
-  // Signal when Katana 1s sword-qi charge completes
-  if (katanaChargeStart > 0 && weapon.def.melee) {
-    if (now - katanaChargeStart >= KATANA_CHARGE_MS && !katanaChargeReadyPlayed) {
-      katanaChargeReadyPlayed = true;
-      katanaCharged = true;
-      audio.katanaChargeReady();
-      ui.toast('劍氣蓄力完成！可鬆開蓄力鍵，按左鍵斬出拔刀斬');
-    }
-  }
-
-  // Trigger Slash 2 (0.5s after Slash 1) & return to sheathed stance when combo finishes
-  if (katanaComboStart > 0) {
-    const elapsed = now - katanaComboStart;
-    if (elapsed >= KATANA_SLASH2_DELAY_MS && !katanaSlash2Fired && weapon.def.melee) {
-      katanaSlash2Fired = true;
-      spawnSwordQi(1); // Slash 2: right → left blue sword qi (500 u/s, 50 fixed dmg)
-    }
-    if (elapsed >= KATANA_COMBO_MS) {
-      katanaComboStart = 0;
-      katanaSlash2Fired = false;
-    }
-  }
-
-  // Pulse camera-mounted blue light on 拔刀斬 launch
-  qiLight.intensity = now < qiFlashUntil ? ((qiFlashUntil - now) / 165) * 6.5 : 0;
-
-  // Update expanding Sword Qi shockwave rings, slash ribbon & sparks
-  for (let i = qiParticles.length - 1; i >= 0; i--) {
-    const p = qiParticles[i];
-    const age = (now - p.bornAt) / p.lifeMs;
-    if (age >= 1) {
-      scene.remove(p.mesh);
-      (p.mesh.material as THREE.Material).dispose();
-      qiParticles.splice(i, 1);
-      continue;
-    }
-    p.mesh.position.addScaledVector(p.vel, dt);
-    p.mesh.scale.setScalar(Math.max(0.05, p.baseScale + age * p.grow));
-    if (p.spinZ !== 0) p.mesh.rotateZ(p.spinZ * dt);
-    const mat = p.mesh.material as THREE.MeshBasicMaterial;
-    mat.opacity = p.baseOpacity * (1 - age * age);
-  }
-
-  // Update flying Blue Sword Qi projectiles (500 u/s, 50 fixed damage regardless of hit part/armor)
-  if (swordQiWaves.length > 0) {
-    const targetMeshes = spawner.getHitboxMeshes();
-    const pvpMeshes = pvp.connected ? pvp.getHitboxMeshes() : [];
-    for (let i = swordQiWaves.length - 1; i >= 0; i--) {
-      const w = swordQiWaves[i];
-      if (now >= w.expiresAt) {
-        disposeSwordQi(w);
-        swordQiWaves.splice(i, 1);
-        continue;
-      }
-      _qiPrevPos.copy(w.pos);
-      const stepDist = SWORD_QI_SPEED * dt;
-      w.pos.addScaledVector(w.vel, dt);
-      w.group.position.copy(w.pos);
-
-      const ageFrac = Math.min(1, (now - w.bornAt) / SWORD_QI_LIFETIME_MS);
-      const scale = 1.0 + ageFrac * 0.65;
-      w.group.scale.set(scale, scale, 1);
-      const alpha = ageFrac < 0.68 ? 1 : 1 - (ageFrac - 0.68) / 0.32;
-      for (let m = 0; m < w.mats.length; m++) {
-        w.mats[m].opacity = w.baseOpacities[m] * alpha;
-      }
-      w.sparkMat.opacity = 0.9 * alpha;
-      w.sparkPoints.position.z = Math.sin(now * 0.025 + i) * 2.2;
-      w.light.intensity = 5.5 * alpha;
-
-      // Stop if wave strikes solid cover
-      _qiRay.set(_qiPrevPos, w.dir);
-      _qiRay.near = 0;
-      _qiRay.far = stepDist + 6;
-      const coverHits = _qiRay.intersectObjects(coverMeshes, false);
-      if (coverHits.length > 0) {
-        spawnImpact(coverHits[0].point, 'cover');
-        spawnQiBurst(coverHits[0].point, w.group.quaternion, 1.0);
-        disposeSwordQi(w);
-        swordQiWaves.splice(i, 1);
-        continue;
-      }
-
-      // Check training target hitboxes using generous crescent envelope
-      _qiWaveRight.set(1, 0, 0).applyQuaternion(w.group.quaternion);
-      _qiWaveUp.set(0, 1, 0).applyQuaternion(w.group.quaternion);
-      for (const mesh of targetMeshes) {
-        const target = mesh.userData.target as import('./targets/target').Target | undefined;
-        const part = (mesh.userData.hitbox as HitboxName | undefined) ?? 'chest';
-        if (!target || !target.alive || w.hitTargetIds.has(target.id)) continue;
-        mesh.getWorldPosition(_qiHitPoint);
-        _qiImpactPos.copy(_qiHitPoint);
-        const rel = _qiHitPoint.sub(w.pos);
-        const dz = Math.abs(rel.dot(w.dir));
-        const dx = Math.abs(rel.dot(_qiWaveRight));
-        const dy = Math.abs(rel.dot(_qiWaveUp));
-        if (dz <= Math.max(22, stepDist * 0.9) && dx <= SWORD_QI_HALF_WIDTH * scale && dy <= SWORD_QI_HALF_HEIGHT * scale) {
-          w.hitTargetIds.add(target.id);
-          stats.hits++;
-          spawnImpact(_qiImpactPos, 'hit');
-          spawnQiBurst(_qiImpactPos, w.group.quaternion, 1.15);
-          const damage = target.applyDamage(SWORD_QI_DAMAGE, simulationTime);
-          if (damage.killed) {
-            hitstopUntil = now + 30;
-            stats.kills++;
-            stats.streak++;
-            stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
-            modeKills[target.mode]++;
-            stats.score += 100;
-            ui.pushKillFeed('You', 'Sword Qi', 'Bot', false, true);
-            if (stats.streak >= 2) audio.multiKill(stats.streak);
-            if (stats.streak === 3 || stats.streak === 5 || stats.streak === 10) ui.toast(`連殺 ${stats.streak} 擊！`);
-          } else {
-            stats.score += 10;
-          }
-          audio.hit(damage.killed, false);
-          ui.showShot({ ...damage, part, qi: true });
-          if (damage.reactionMs !== undefined) {
-            reactionTimes.push(damage.reactionMs);
-            bestReaction = Math.min(bestReaction, damage.reactionMs);
-            ui.toast(`反應 ${Math.round(damage.reactionMs)}ms · 最佳 ${Math.round(bestReaction)}ms`);
-          }
-        }
-      }
-
-      // Check remote PvP players (50 fixed damage, ignores armor & hit part)
-      for (const mesh of pvpMeshes) {
-        const pvpId = mesh.userData.pvpId as string | undefined;
-        const part = (mesh.userData.hitbox as HitboxName | undefined) ?? 'chest';
-        if (!pvpId || w.hitPvpIds.has(pvpId)) continue;
-        const avatar = pvp.getAvatar(pvpId);
-        if (!avatar || !avatar.alive) continue;
-        mesh.getWorldPosition(_qiHitPoint);
-        _qiImpactPos.copy(_qiHitPoint);
-        const rel = _qiHitPoint.sub(w.pos);
-        const dz = Math.abs(rel.dot(w.dir));
-        const dx = Math.abs(rel.dot(_qiWaveRight));
-        const dy = Math.abs(rel.dot(_qiWaveUp));
-        if (dz <= Math.max(22, stepDist * 0.9) && dx <= SWORD_QI_HALF_WIDTH * scale && dy <= SWORD_QI_HALF_HEIGHT * scale) {
-          w.hitPvpIds.add(pvpId);
-          const killed = avatar.hp - SWORD_QI_DAMAGE <= 0;
-          spawnImpact(_qiImpactPos, 'hit');
-          spawnQiBurst(_qiImpactPos, w.group.quaternion, 1.15);
-          pvp.sendHit(pvpId, SWORD_QI_DAMAGE, part, killed);
-          audio.hit(killed, false);
-          ui.showShot({ damage: SWORD_QI_DAMAGE, killed, part, qi: true });
-          stats.hits++;
-          if (killed) {
-            hitstopUntil = now + 30;
-            stats.kills++;
-            stats.streak++;
-            stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
-            stats.score += 100;
-            ui.pushKillFeed('You', 'Sword Qi', avatar.name, false, true);
-            if (stats.streak >= 2) audio.multiKill(stats.streak);
-            ui.toast(`劍氣擊殺 ${avatar.name}！`);
-          }
-        }
-      }
-    }
-  }
 };
 
 const render = (alpha: number): void => {
@@ -1650,7 +1042,7 @@ const render = (alpha: number): void => {
   let handRotY = 0.25;
   let handRotZ = 0;
 
-  if (weapon.phase === 'RELOAD' && !weapon.def.melee) {
+  if (weapon.phase === 'RELOAD') {
     const p = weapon.reloadProgress;
     const smooth = (t: number): number => {
       const c = Math.max(0, Math.min(1, t));
@@ -1828,312 +1220,9 @@ const render = (alpha: number): void => {
   }
   vmWasGrounded = player.grounded;
   prevVelY = player.velocity.y;
-  const airLag = player.grounded ? 0 : Math.max(-2.6, Math.min(2.6, -player.velocity.y * 0.008));
   vmLandVel += (-vmLandOffset * 130 - vmLandVel * 14) * frameDt;
   vmLandOffset += vmLandVel * frameDt;
 
-  const isKatana = Boolean(gunModel.bladePivot);
-  if (isKatana) {
-    const clamp01 = (t: number): number => Math.max(0, Math.min(1, t));
-    const smooth = (t: number): number => {
-      const c = clamp01(t);
-      return c * c * (3 - 2 * c);
-    };
-    const easeOutCubic = (t: number): number => 1 - Math.pow(1 - clamp01(t), 3);
-    const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
-
-    // Default / Sheathed pose (收刀狀態): tucked on the LEFT side with hilt pointing FORWARD (刀柄向前)
-    const sheathPosX = -17.5;
-    const sheathPosY = -15.5;
-    const sheathPosZ = -22.5;
-    const sheathRotX = 0.22;
-    const sheathRotY = Math.PI - 0.34;
-    const sheathRotZ = -0.36;
-
-    let posX = sheathPosX;
-    let posY = sheathPosY;
-    let posZ = sheathPosZ;
-    let rotX = sheathRotX;
-    let rotY = sheathRotY;
-    let rotZ = sheathRotZ;
-    let bladeRollZ = 0;
-    let bladePitchX = 0;
-
-    const isDeploying = weapon.phase === 'DEPLOY';
-    const isCombo = katanaComboStart > 0;
-
-    if (isDeploying) {
-      // Full switch flourish BEFORE tucking into the left-side sheathed stance (刀柄向前):
-      //   0.00-0.12: Saya coil (low-left rise with anticipation)
-      //   0.12-0.32: Nukitsuke (lightning diagonal unsheath sweep across the screen)
-      //   0.32-0.56: Kaiten (full 360° wrist-roll blade flourish catching light on the hamon)
-      //   0.56-0.72: Chiburi (crisp downward-right whip flick with easeOutBack overshoot)
-      //   0.72-1.00: Flip hilt-forward & tuck smoothly into the left-side sheathed stance
-      const easeOutBack = (t: number): number => {
-        const c = clamp01(t);
-        const c1 = 1.70158;
-        const c3 = c1 + 1;
-        return 1 + c3 * Math.pow(c - 1, 3) + c1 * Math.pow(c - 1, 2);
-      };
-      const drawP = 1 - clamp01(weapon.deployProgress);
-      if (drawP < 0.12) {
-        const t = easeOutCubic(drawP / 0.12);
-        posX = lerp(-10.5, -5.5, t);
-        posY = lerp(-37.5, -31.5, t);
-        posZ = lerp(-15.0, -18.0, t);
-        rotX = lerp(-0.20, -0.02, t);
-        rotY = lerp(1.44, 1.30, t);
-        rotZ = lerp(1.66, 1.56, t);
-        bladeRollZ = -0.4;
-      } else if (drawP < 0.32) {
-        const t = easeOutCubic((drawP - 0.12) / 0.20);
-        posX = lerp(-5.5, 16.5, t);
-        posY = lerp(-31.5, -13.5, t) + Math.sin(t * Math.PI) * 3.8;
-        posZ = lerp(-18.0, -29.0, t);
-        rotX = lerp(-0.02, 0.34, t);
-        rotY = lerp(1.30, 0.18, t);
-        rotZ = lerp(1.56, 0.26, t);
-        bladeRollZ = -0.4 + t * 0.72;
-      } else if (drawP < 0.56) {
-        const t = (drawP - 0.32) / 0.24;
-        const spinT = smooth(t);
-        const arc = Math.sin(t * Math.PI);
-        posX = 16.5 + t * 4.0 - arc * 3.5;
-        posY = -13.5 + arc * 4.5 - t * 1.5;
-        posZ = -29.0 + arc * 2.5;
-        rotX = 0.34 - t * 0.04;
-        rotY = 0.18 + arc * 0.28;
-        rotZ = 0.26 + arc * 0.32;
-        // Full 360° forward blade spin around the hilt + gleaming roll twist
-        bladePitchX = -spinT * Math.PI * 2;
-        bladeRollZ = 0.32 - t * 0.12 + arc * 0.38;
-      } else if (drawP < 0.72) {
-        const t = (drawP - 0.56) / 0.16;
-        const snap = easeOutBack(t);
-        const flick = Math.sin(t * Math.PI);
-        posX = lerp(20.5, 17.5, snap) + flick * 2.2;
-        posY = lerp(-15.0, -17.5, snap) - flick * 2.4;
-        posZ = lerp(-29.0, -26.0, snap) - flick * 1.6;
-        rotX = lerp(0.30, 0.18, snap) - flick * 0.22;
-        rotY = lerp(0.18, 0.22, snap) - flick * 0.18;
-        rotZ = lerp(0.26, 0.34, snap) + flick * 0.26;
-        bladePitchX = 0;
-        bladeRollZ = 0.20 * (1 - t) - flick * 0.18;
-      } else {
-        const t = smooth((drawP - 0.72) / 0.28);
-        const arc = Math.sin(t * Math.PI);
-        posX = lerp(17.5, sheathPosX, t);
-        posY = lerp(-17.5, sheathPosY, t) + arc * 3.0;
-        posZ = lerp(-26.0, sheathPosZ, t) + arc * 2.0;
-        rotX = lerp(0.18, sheathRotX, t);
-        rotY = lerp(0.22, sheathRotY, t);
-        rotZ = lerp(0.34, sheathRotZ, t);
-        bladeRollZ = -arc * 0.22;
-      }
-    } else if (isCombo) {
-      const elapsed = now - katanaComboStart;
-      if (elapsed < 420) {
-        // Slash 1 (左到右): draw swiftly out of left sheath & sweep across to the right
-        const p = elapsed / 420;
-        if (p < 0.18) {
-          const t = smooth(p / 0.18);
-          posX = lerp(sheathPosX, -23.0, t);
-          posY = lerp(sheathPosY, -10.5, t);
-          posZ = lerp(sheathPosZ, -25.0, t);
-          rotX = lerp(sheathRotX, -0.10, t);
-          rotY = lerp(sheathRotY, 1.55, t);
-          rotZ = lerp(sheathRotZ, -1.25, t);
-        } else if (p < 0.62) {
-          const t = easeOutCubic((p - 0.18) / 0.44);
-          posX = lerp(-23.0, 22.0, t);
-          posY = lerp(-10.5, -13.5, t) + Math.sin(t * Math.PI) * 3.5;
-          posZ = lerp(-25.0, -29.0, t);
-          rotX = lerp(-0.10, 0.25, t);
-          rotY = lerp(1.55, -1.25, t);
-          rotZ = lerp(-1.25, -1.62, t);
-          bladeRollZ = Math.sin(t * Math.PI) * 0.22;
-        } else {
-          // Hold poised on right side ready to reverse
-          const t = smooth((p - 0.62) / 0.38);
-          posX = lerp(22.0, 20.5, t);
-          posY = lerp(-13.5, -11.5, t);
-          posZ = lerp(-29.0, -25.5, t);
-          rotX = lerp(0.25, 0.18, t);
-          rotY = lerp(-1.25, -1.38, t);
-          rotZ = lerp(-1.62, -1.42, t);
-        }
-      } else if (elapsed < KATANA_SLASH2_DELAY_MS) {
-        // Brief coiled pause (0.42s → 0.50s) before Slash 2 fires
-        const t = smooth((elapsed - 420) / (KATANA_SLASH2_DELAY_MS - 420));
-        posX = lerp(20.5, 23.0, t);
-        posY = lerp(-11.5, -9.5, t);
-        posZ = lerp(-25.5, -24.0, t);
-        rotX = lerp(0.18, 0.12, t);
-        rotY = lerp(-1.38, -1.52, t);
-        rotZ = lerp(-1.42, -1.28, t);
-      } else if (elapsed < 820) {
-        // Slash 2 (右到左, starts at exact 0.5s): reverse slash back across to the left
-        const p = (elapsed - KATANA_SLASH2_DELAY_MS) / 320;
-        const t = easeOutCubic(p);
-        posX = lerp(23.0, -21.5, t);
-        posY = lerp(-9.5, -13.0, t) + Math.sin(t * Math.PI) * 3.2;
-        posZ = lerp(-24.0, -28.0, t);
-        rotX = lerp(0.12, 0.28, t);
-        rotY = lerp(-1.52, 1.48, t);
-        rotZ = lerp(-1.28, 1.45, t);
-        bladeRollZ = -Math.sin(t * Math.PI) * 0.22;
-      } else {
-        // Smooth flip back to hilt-forward & tuck into left-side sheathed stance (收刀狀態)
-        const t = smooth((elapsed - 820) / Math.max(1, KATANA_COMBO_MS - 820));
-        posX = lerp(-21.5, sheathPosX, t);
-        posY = lerp(-13.0, sheathPosY, t);
-        posZ = lerp(-28.0, sheathPosZ, t);
-        rotX = lerp(0.28, sheathRotX, t);
-        rotY = lerp(1.48, sheathRotY, t);
-        rotZ = lerp(1.45, sheathRotZ, t);
-      }
-    } else if (katanaChargeStart > 0 || katanaCharged) {
-      // Charging (E held) or charged & ready (can release E and run at 380 u/s before pressing LMB)
-      const cp = katanaCharged ? 1 : clamp01((now - katanaChargeStart) / KATANA_CHARGE_MS);
-      const charged = katanaCharged || cp >= 1;
-      const pull = easeOutCubic(cp);
-      const jitter = Math.sin(now * (charged ? 0.085 : 0.045)) * (charged ? 0.35 : 0.16 * cp);
-      posX = lerp(sheathPosX, sheathPosX - 2.6, pull) + jitter;
-      posY = lerp(sheathPosY, sheathPosY - 1.4, pull) + jitter * 0.6;
-      posZ = lerp(sheathPosZ, sheathPosZ + 3.4, pull);
-      rotX = lerp(sheathRotX, sheathRotX - 0.18, pull);
-      rotY = lerp(sheathRotY, sheathRotY + 0.16, pull);
-      rotZ = lerp(sheathRotZ, sheathRotZ - 0.24, pull);
-      bladeRollZ = charged ? Math.sin(now * 0.028) * 0.08 : cp * -0.14;
-    } else if (katanaMeleeStart > 0) {
-      // Uncharged 3-hit repeating melee combo:
-      //   0: Mid-Left → Mid-Right, 1: Bottom-Right → Top-Left, 2: Upside → Downside (overhead chop)
-      const mp = (now - katanaMeleeStart) / KATANA_MELEE_MS;
-      if (mp >= 1) {
-        katanaMeleeStart = 0;
-        if (!fireHeld) katanaMeleeNextIndex = 0;
-      } else if (katanaMeleeDir === 0) {
-        // 1st slash: 左中 → 右中 (clean horizontal mid-level slash)
-        if (mp < 0.20) {
-          const t = smooth(mp / 0.20);
-          posX = lerp(sheathPosX, -23.0, t);
-          posY = lerp(sheathPosY, -11.5, t);
-          posZ = lerp(sheathPosZ, -25.5, t);
-          rotX = lerp(sheathRotX, 0.0, t);
-          rotY = lerp(sheathRotY, 1.52, t);
-          rotZ = lerp(sheathRotZ, -1.52, t);
-        } else if (mp < 0.62) {
-          const t = easeOutCubic((mp - 0.20) / 0.42);
-          posX = lerp(-23.0, 22.0, t);
-          posY = -11.5 + Math.sin(t * Math.PI) * 0.8;
-          posZ = lerp(-25.5, -28.5, t);
-          rotX = lerp(0.0, 0.04, t);
-          rotY = lerp(1.52, -1.48, t);
-          rotZ = lerp(-1.52, -1.57, t);
-          bladeRollZ = Math.sin(t * Math.PI) * 0.14;
-        } else {
-          const t = smooth((mp - 0.62) / 0.38);
-          posX = lerp(22.0, fireHeld ? 23.0 : sheathPosX, t);
-          posY = lerp(-11.5, fireHeld ? -22.5 : sheathPosY, t);
-          posZ = lerp(-28.5, fireHeld ? -24.5 : sheathPosZ, t);
-          rotX = lerp(0.04, fireHeld ? -0.28 : sheathRotX, t);
-          rotY = lerp(-1.48, fireHeld ? -1.42 : sheathRotY, t);
-          rotZ = lerp(-1.57, fireHeld ? -1.10 : sheathRotZ, t);
-        }
-      } else if (katanaMeleeDir === 1) {
-        // 2nd slash: 右下 → 左上 (diagonal rising slash)
-        if (mp < 0.20) {
-          const t = smooth(mp / 0.20);
-          posX = lerp(22.5, 23.5, t);
-          posY = lerp(-21.5, -23.0, t);
-          posZ = lerp(-24.5, -24.0, t);
-          rotX = lerp(-0.26, -0.34, t);
-          rotY = lerp(-1.42, -1.50, t);
-          rotZ = lerp(-1.10, -1.02, t);
-        } else if (mp < 0.62) {
-          const t = easeOutCubic((mp - 0.20) / 0.42);
-          posX = lerp(23.5, -20.5, t);
-          posY = lerp(-23.0, 1.5, t) + Math.sin(t * Math.PI) * 1.8;
-          posZ = lerp(-24.0, -27.5, t);
-          rotX = lerp(-0.34, 0.56, t);
-          rotY = lerp(-1.50, 1.38, t);
-          rotZ = lerp(-1.02, 1.18, t);
-          bladeRollZ = -Math.sin(t * Math.PI) * 0.18;
-        } else {
-          const t = smooth((mp - 0.62) / 0.38);
-          posX = lerp(-20.5, fireHeld ? 2.5 : sheathPosX, t);
-          posY = lerp(1.5, fireHeld ? 4.5 : sheathPosY, t);
-          posZ = lerp(-27.5, fireHeld ? -22.5 : sheathPosZ, t);
-          rotX = lerp(0.56, fireHeld ? 1.15 : sheathRotX, t);
-          rotY = lerp(1.38, fireHeld ? -0.05 : sheathRotY, t);
-          rotZ = lerp(1.18, fireHeld ? 0.04 : sheathRotZ, t);
-        }
-      } else {
-        // 3rd slash: Upside → Downside (overhead vertical chop)
-        if (mp < 0.24) {
-          const t = smooth(mp / 0.24);
-          posX = lerp(fireHeld ? 2.5 : sheathPosX, 2.0, t);
-          posY = lerp(fireHeld ? 4.5 : sheathPosY, 6.5, t);
-          posZ = lerp(fireHeld ? -22.5 : sheathPosZ, -21.5, t);
-          rotX = lerp(fireHeld ? 1.15 : sheathRotX, 1.32, t);
-          rotY = lerp(fireHeld ? -0.05 : sheathRotY, -0.02, t);
-          rotZ = lerp(fireHeld ? 0.04 : sheathRotZ, 0.02, t);
-        } else if (mp < 0.62) {
-          const t = easeOutCubic((mp - 0.24) / 0.38);
-          posX = lerp(2.0, 1.5, t);
-          posY = lerp(6.5, -24.5, t);
-          posZ = lerp(-21.5, -29.5, t) - Math.sin(t * Math.PI) * 3.0;
-          rotX = lerp(1.32, -1.08, t);
-          rotY = lerp(-0.02, 0.02, t);
-          rotZ = lerp(0.02, -0.04, t);
-          bladePitchX = -Math.sin(t * Math.PI) * 0.14;
-        } else {
-          const t = smooth((mp - 0.62) / 0.38);
-          posX = lerp(1.5, fireHeld ? -22.5 : sheathPosX, t);
-          posY = lerp(-24.5, fireHeld ? -10.5 : sheathPosY, t);
-          posZ = lerp(-29.5, fireHeld ? -25.0 : sheathPosZ, t);
-          rotX = lerp(-1.08, fireHeld ? -0.05 : sheathRotX, t);
-          rotY = lerp(0.02, fireHeld ? 1.48 : sheathRotY, t);
-          rotZ = lerp(-0.04, fireHeld ? -1.25 : sheathRotZ, t);
-        }
-      }
-    } else if (katanaInspectStart > 0) {
-      // RMB Inspect: briefly lifts sword out across center, then returns to left-side sheathed stance
-      const ip = (now - katanaInspectStart) / KATANA_INSPECT_MS;
-      if (ip >= 1) {
-        katanaInspectStart = 0;
-      } else {
-        const lift = ip < 0.2 ? easeOutCubic(ip / 0.2) : ip < 0.8 ? 1 : 1 - smooth((ip - 0.8) / 0.2);
-        const turn = Math.sin(clamp01((ip - 0.2) / 0.6) * Math.PI);
-        posX = lerp(sheathPosX, -4.0, lift);
-        posY = lerp(sheathPosY, -9.5, lift);
-        posZ = lerp(sheathPosZ, -21.0, lift);
-        rotX = lerp(sheathRotX, 0.05 + turn * 0.12, lift);
-        rotY = lerp(sheathRotY, 1.05 - turn * 0.35, lift);
-        rotZ = lerp(sheathRotZ, 0.55, lift);
-      }
-    }
-
-    const moveFrac = Math.min(1, player.horizontalSpeed / 260);
-    const breathY = Math.sin(now * 0.0022) * 0.4 * (1 - moveFrac * 0.5);
-    const breathRotX = Math.sin(now * 0.0022 + 0.5) * 0.012;
-    const fig8X = Math.cos(bobPhase) * 1.15 * moveFrac;
-    const fig8Y = Math.abs(Math.sin(bobPhase)) * 1.35 * moveFrac;
-
-    gunModel.group.position.set(
-      posX + fig8X + vmSwayYaw * 14,
-      posY - fig8Y + breathY + vmLandOffset + airLag * 0.4 + vmSwayPitch * 12,
-      posZ,
-    );
-    gunModel.group.rotation.x = rotX + breathRotX + vmSwayPitch * 0.65 + player.punchPitch * 0.22;
-    gunModel.group.rotation.y = rotY + vmSwayYaw * 0.85 + player.punchYaw * 0.2;
-    gunModel.group.rotation.z = rotZ + vmStrafeTilt + vmSwayYaw * 0.35;
-
-    if (gunModel.bladePivot) {
-      gunModel.bladePivot.rotation.x = bladePitchX;
-      gunModel.bladePivot.rotation.z = bladeRollZ;
-    }
-  } else {
     let inspX = 0;
     let inspY = 0;
     let inspZ = 0;
@@ -2409,7 +1498,6 @@ const render = (alpha: number): void => {
     gunModel.group.rotation.x = kickRiseX - deployDrop * 0.032 + player.punchPitch * 0.38 + reloadRotX + inspRotX;
     gunModel.group.rotation.y = -0.04 + player.punchYaw * 0.32 + reloadRotY + inspRotY;
     gunModel.group.rotation.z = boltGunRoll + reloadRotZ + inspRotZ + vmStrafeTilt * 0.5;
-  }
 
   if (gunModel.leftHand) {
     if (handVisible) {
@@ -2501,13 +1589,6 @@ const render = (alpha: number): void => {
     fpsLastSample = now;
   }
 
-  const katanaChargeVisible = Boolean(weapon.def.melee && (katanaChargeStart > 0 || katanaCharged));
-  const katanaChargeProgress = katanaCharged
-    ? 1
-    : katanaChargeStart > 0
-      ? Math.min(1, Math.max(0, (now - katanaChargeStart) / KATANA_CHARGE_MS))
-      : 0;
-
   const windLevel = active && currentBay === 'pvp' ? Math.max(0, Math.min(1, (player.position.y - 120) / 480)) : 0;
   audio.updateWind(windLevel);
   if (currentBay === 'pvp') {
@@ -2536,6 +1617,42 @@ const render = (alpha: number): void => {
     weapon.phase === 'RELOAD' ? weapon.reloadProgress :
     weapon.phase === 'DEPLOY' ? weapon.progress :
     weapon.phase === 'BOLT' ? weapon.progress : 0;
+
+  // Shared WeaponAnimator update (runs BEFORE CharacterAnimator every frame for FP + TP lockstep)
+  let waDeltaYaw = player.yaw - waPrevYaw;
+  while (waDeltaYaw > Math.PI) waDeltaYaw -= Math.PI * 2;
+  while (waDeltaYaw < -Math.PI) waDeltaYaw += Math.PI * 2;
+  const waDeltaPitch = player.pitch - waPrevPitch;
+  waPrevYaw = player.yaw;
+  waPrevPitch = player.pitch;
+  const waJustLanded = localWasAirborne && player.grounded;
+  const waOutput = weaponAnimator.update(Math.min(frameDt, 1 / 30), {
+    requestedWeapon: toWeaponAnimId(weapon.def.id),
+    fireInput: fireHeld,
+    firePressed: waFirePressed,
+    adsOrBlockInput: weapon.visualScoped,
+    reloadPressed: waReloadPressed,
+    characterState: localCheyanne?.animator?.state,
+    planarSpeedMps: Math.hypot(player.velocity.x, player.velocity.z) / METERS_TO_UNITS,
+    lookDeltaYaw: waDeltaYaw,
+    lookDeltaPitch: waDeltaPitch,
+    justLanded: waJustLanded,
+    onPlayFullBody: (clipName, fadeSec) => {
+      localCheyanne?.animator?.play(clipName, { fadeSec, loop: false, clampWhenFinished: true });
+    },
+  });
+  waFirePressed = false;
+  waReloadPressed = false;
+
+  const waRecoilEv = weaponAnimator.consumeRecoilEvent();
+  if (waRecoilEv) {
+    fovBump = Math.max(fovBump, waRecoilEv.fovPunchDeg);
+  }
+
+  // Keep FP viewmodel synchronized with shared WeaponAnimator output
+  if (!thirdPerson && !scoped) {
+    applyViewmodelWeaponPose(gunModel, waOutput);
+  }
 
   // Third-person character animation & wall-safe over-shoulder camera (zero cost & untouched when in FPV)
   if (thirdPerson && !scoped) {
@@ -2596,7 +1713,7 @@ const render = (alpha: number): void => {
         hitFlinch: 0,
         aimPitch: player.pitch,
         crouch: localSmoothCrouch,
-        holdingGun: !weapon.def.melee,
+        holdingGun: true,
         weaponId: weapon.def.id,
         fireKick: weapon.fireKick,
         reloadProgress: weapon.phase === 'RELOAD' ? weapon.reloadProgress : 0,
@@ -2604,18 +1721,86 @@ const render = (alpha: number): void => {
       });
 
       if (localCheyanne.animator) {
+        weaponAnimator.applyScabbardVisibility(localCheyanne.animator.root);
         const animSnap = localCheyanne.animator.update({
           rawDelta: Math.min(frameDt, 1 / 30),
           velXUnits: player.velocity.x,
           velZUnits: player.velocity.z,
           verticalVelocityUnits: player.velocity.y,
           airborne,
+          crouching: player.crouching,
           justJumped,
           justLanded,
           desiredHeadingRad: player.yaw,
-          aiming: false,
+          aiming: waOutput.aiming,
+          weaponAdditiveContext: {
+            aiming: waOutput.aiming,
+            activeClipName: waOutput.activeClipName,
+            blendWeights: waOutput.blendWeights,
+            supportHandIKWeight: waOutput.supportHandIKWeight,
+            advanceTime:
+              waOutput.advanceTime &&
+              localCheyanne.animator.state !== 'HIT_KNOCKDOWN' &&
+              localCheyanne.animator.state !== 'GET_UP' &&
+              localCheyanne.animator.state !== 'LAND',
+          },
           fallbackGroundY: bodyY,
         });
+        // 1) Seat TP weapon grip directly on POST-ANIMATION hand_r palm (so right hand holds pistol grip/trigger)
+        const tpHandR = localCheyanne.bones.handR;
+        const tpRifle = localCheyanne.rifle;
+        if (tpHandR && tpRifle && tpRifle.visible) {
+          tpHandR.updateWorldMatrix(true, false);
+          tpHandR.getWorldPosition(_waHandRPos);
+          localCheyanne.root.worldToLocal(_waHandRPos);
+          const wid = weapon.def.id;
+          // Seat buttstock into right shoulder pocket (+X right in root local space, slightly higher than chest)
+          const gripOffsetX = wid === 'deagle' ? 0.0 : wid === 'awp' ? 4.2 : 4.8;
+          const gripOffsetY = wid === 'deagle' ? 1.6 : 3.0;
+          const gripOffsetZ = 0.5;
+          tpRifle.position.set(
+            _waHandRPos.x + gripOffsetX,
+            _waHandRPos.y + gripOffsetY,
+            _waHandRPos.z + gripOffsetZ,
+          );
+          tpRifle.updateMatrixWorld(true);
+        }
+
+        // 2) Aim right-hand grip IK onto pistol grip & left-hand support IK onto forend in world space
+        if (waOutput.weaponId && waOutput.supportHandIKWeight > 0.001 && tpRifle && tpRifle.visible) {
+          const wid = weapon.def.id;
+          if (wid === 'awp') _waRightGripTarget.set(0, -2.1, -0.5);
+          else if (wid === 'ak47') _waRightGripTarget.set(0, -2.2, -0.5);
+          else if (wid === 'm4a1') _waRightGripTarget.set(0, -1.9, -0.4);
+          else if (wid === 'm4a4') _waRightGripTarget.set(0, -2.0, -0.4);
+          else _waRightGripTarget.set(0, -1.8, -0.5);
+          tpRifle.localToWorld(_waRightGripTarget);
+          supportHandIK.solveRight(
+            {
+              upperarmR: localCheyanne.bones.upperarmR,
+              lowerarmR: localCheyanne.bones.lowerarmR,
+              handR: tpHandR,
+            },
+            _waRightGripTarget,
+            waOutput.supportHandIKWeight,
+          );
+
+          if (wid === 'awp') _waSupportTarget.set(-0.2, -0.5, -18.0);
+          else if (wid === 'deagle') _waSupportTarget.set(-0.5, -1.2, -1.5);
+          else _waSupportTarget.set(-0.2, -0.4, -15.5);
+          tpRifle.localToWorld(_waSupportTarget);
+          supportHandIK.solve(
+            {
+              upperarmL: localCheyanne.bones.upperarmL,
+              lowerarmL: localCheyanne.bones.lowerarmL,
+              handL: localCheyanne.bones.handL,
+              handR: tpHandR,
+            },
+            _waSupportTarget,
+            waOutput.supportHandIKWeight,
+          );
+        }
+        latestAnimStepMs = animSnap.updateCostMs;
         localAnimDevPanel?.updateOverlay(animSnap);
       }
     }
@@ -2643,12 +1828,177 @@ const render = (alpha: number): void => {
     localCheyanne.root.visible = false;
   }
 
+  // Stationary test bot update (BLOCKING 5): fires m4a1 straight along +Z every 1s
+  if (testBot) {
+    const showBot = currentBay === 'main';
+    testBot.root.visible = showBot;
+    if (showBot && active) {
+      const botDt = Math.min(frameDt, 1 / 30);
+      testBotFireTimer += botDt;
+      let botFirePressed = false;
+      if (testBotFireTimer >= TEST_BOT_FIRE_INTERVAL) {
+        testBotFireTimer -= TEST_BOT_FIRE_INTERVAL;
+        botFirePressed = true;
+      }
+      const botWaOut = testBotWeaponAnim.update(botDt, {
+        requestedWeapon: 'rifle',
+        fireInput: false,
+        firePressed: botFirePressed,
+        adsOrBlockInput: false,
+        reloadPressed: false,
+        characterState: testBot.animator?.state,
+        planarSpeedMps: 0,
+        lookDeltaYaw: 0,
+        lookDeltaPitch: 0,
+        justLanded: false,
+      });
+      testBot.updatePose({
+        time: now,
+        dt: botDt,
+        moveFactor: 0,
+        fwdFactor: 0,
+        strafeFactor: 0,
+        stride: 0,
+        movePhase: 0,
+        airborne: false,
+        vy: 0,
+        turnRate: 0,
+        landDip: 0,
+        hitFlinch: 0,
+        aimPitch: 0,
+        crouch: 0,
+        holdingGun: true,
+        weaponId: 'm4a1',
+        fireKick: botFirePressed ? 1 : 0,
+        reloadProgress: 0,
+        phaseOffset: 0.5,
+      });
+      if (testBot.animator) {
+        testBot.animator.update({
+          rawDelta: botDt,
+          velXUnits: 0,
+          velZUnits: 0,
+          verticalVelocityUnits: 0,
+          airborne: false,
+          crouching: false,
+          justJumped: false,
+          justLanded: false,
+          desiredHeadingRad: Math.PI,
+          aiming: false,
+          weaponAdditiveContext: {
+            aiming: false,
+            activeClipName: botWaOut.activeClipName,
+            blendWeights: botWaOut.blendWeights,
+            supportHandIKWeight: botWaOut.supportHandIKWeight,
+            advanceTime: botWaOut.advanceTime,
+          },
+          fallbackGroundY: TEST_BOT_POS.y,
+        });
+        const botHandR = testBot.bones.handR;
+        const botRifle = testBot.rifle;
+        if (botHandR && botRifle && botRifle.visible) {
+          botHandR.updateWorldMatrix(true, false);
+          botHandR.getWorldPosition(_botHandRPos);
+          testBot.root.worldToLocal(_botHandRPos);
+          botRifle.position.set(_botHandRPos.x + 4.8, _botHandRPos.y + 3.0, _botHandRPos.z + 0.5);
+          botRifle.updateMatrixWorld(true);
+          if (botWaOut.supportHandIKWeight > 0.001) {
+            _botRightGripTarget.set(0, -1.9, -0.4);
+            botRifle.localToWorld(_botRightGripTarget);
+            supportHandIK.solveRight(
+              {
+                upperarmR: testBot.bones.upperarmR,
+                lowerarmR: testBot.bones.lowerarmR,
+                handR: botHandR,
+              },
+              _botRightGripTarget,
+              botWaOut.supportHandIKWeight,
+            );
+
+            _botSupportTarget.set(-0.2, -0.4, -15.5);
+            botRifle.localToWorld(_botSupportTarget);
+            supportHandIK.solve(
+              {
+                upperarmL: testBot.bones.upperarmL,
+                lowerarmL: testBot.bones.lowerarmL,
+                handL: testBot.bones.handL,
+                handR: botHandR,
+              },
+              _botSupportTarget,
+              botWaOut.supportHandIKWeight,
+            );
+          }
+        }
+      }
+      if (botFirePressed) {
+        _botMuzzlePos.set(TEST_BOT_POS.x, TEST_BOT_POS.y + 52, TEST_BOT_POS.z + 18);
+        _botEndPos.set(TEST_BOT_POS.x, TEST_BOT_POS.y + 52, TEST_BOT_POS.z + 1800);
+        spawnTracer(_botMuzzlePos, _botEndPos);
+        audio.shot('m4a1');
+        // Check hit against player (straight +Z line, no aiming logic)
+        const pz = player.position.z;
+        const px = player.position.x;
+        const py = player.position.y;
+        const eyeOffset = player.crouching ? 46 : 64;
+        const footY = py - eyeOffset;
+        if (
+          pz > _botMuzzlePos.z &&
+          pz < _botEndPos.z &&
+          Math.abs(px - _botMuzzlePos.x) <= 24 &&
+          _botMuzzlePos.y >= footY - 4 &&
+          _botMuzzlePos.y <= py + 8
+        ) {
+          const dmg = 5 + Math.floor(Math.random() * 6); // 5-10 HP
+          localPlayerHp = Math.max(0, localPlayerHp - dmg);
+          if (localPlayerHp <= 0) {
+            localPlayerHp = 100;
+            ui.toast(`Test Bot 擊倒！HP 已重置為 100`);
+          } else {
+            ui.toast(`Test Bot -${dmg} HP（剩餘 ${localPlayerHp}）`);
+          }
+          // Vector from player -> bot projected into player local space (yaw=0 faces -Z)
+          const hitDx = TEST_BOT_POS.x - px;
+          const hitDz = TEST_BOT_POS.z - pz;
+          const hitLen = Math.hypot(hitDx, hitDz) || 1;
+          const nhx = hitDx / hitLen;
+          const nhz = hitDz / hitLen;
+          const cosY = Math.cos(player.yaw);
+          const sinY = Math.sin(player.yaw);
+          const localDirZ = nhx * (-sinY) + nhz * (-cosY); // +1 = front, -1 = back
+          const localDirX = nhx * cosY + nhz * (-sinY);    // +1 = right, -1 = left
+          localCheyanne?.animator?.triggerHit({
+            kind: dmg >= 9 ? 'heavy' : 'light',
+            localDirX,
+            localDirZ,
+          });
+        }
+      }
+    }
+  }
+
+  // Keep player animator hit reaction ticking in FPV so weapon freeze/unfreeze works without TPV
+  if ((!thirdPerson || scoped) && localCheyanne?.animator) {
+    localCheyanne.animator.update({
+      rawDelta: Math.min(frameDt, 1 / 30),
+      velXUnits: player.velocity.x,
+      velZUnits: player.velocity.z,
+      verticalVelocityUnits: player.velocity.y,
+      airborne: !player.grounded,
+      crouching: player.crouching,
+      justJumped: false,
+      justLanded: false,
+      desiredHeadingRad: player.yaw,
+      aiming: false,
+      fallbackGroundY: player.position.y - (player.crouching ? 46 : 64),
+    });
+  }
+
   if (now - lastHudUpdateAt >= 33) {
     lastHudUpdateAt = now;
     ui.update({
     weaponId: weapon.def.id,
     magSize: weapon.def.magazine,
-    isMelee: Boolean(weapon.def.melee),
+    isMelee: false,
     scoped,
     phaseProgress,
     ammo: weapon.ammo, reserve: weapon.reserve, phase: weapon.phase, speed: player.horizontalSpeed,
@@ -2667,15 +2017,35 @@ const render = (alpha: number): void => {
     groups: settings.groups,
     modeKills,
     fps: currentFps,
-    hp: pvp.connected ? pvp.localHp : 100,
-    katanaCharge: {
-      visible: katanaChargeVisible,
-      progress: katanaChargeProgress,
-      ready: katanaCharged,
-    },
+    hp: pvp.connected ? pvp.localHp : localPlayerHp,
   });
   }
   renderer.render(scene, player.camera);
+  if (profilerHud) {
+    if (shells.length > shellPeak) shellPeak = shells.length;
+    const muzzleUsed = now < muzzleFlashUntil ? 1 : 0;
+    if (muzzleUsed > muzzlePeak) muzzlePeak = muzzleUsed;
+    const frameStats = profilerHud.recordFrame(frameDt * 1000);
+    const activeAnimators = (localCheyanne?.animator ? 1 : 0) + (testBot?.animator && testBot.root.visible ? 1 : 0);
+    profilerHud.update({
+      fps: currentFps,
+      avgFrameMs: frameStats.avgFrameMs,
+      maxFrameMs: frameStats.maxFrameMs,
+      drawCalls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      activeAnimators,
+      avgStepMs: latestAnimStepMs,
+      lod: pvp.getLodStats(player.position.x, player.position.y, player.position.z),
+      pools: {
+        tracers: tracerPool.getStats(),
+        muzzle: { used: muzzleUsed, peak: muzzlePeak, size: POOL_SIZES.muzzle },
+        decals: decalPool.getStats(),
+        shells: { used: shells.length, peak: shellPeak, size: POOL_SIZES.shells },
+        damage: { used: 0, peak: 0, size: POOL_SIZES.damage },
+        dust: dustPool.getStats(),
+      },
+    }, now);
+  }
 };
 
 renderer.setAnimationLoop(() => {
@@ -2685,10 +2055,6 @@ renderer.setAnimationLoop(() => {
     if (!locked) {
       player.clearKeys();
       fireHeld = false;
-      katanaChargeStart = 0;
-      katanaCharged = false;
-      katanaChargeReadyPlayed = false;
-      katanaInspectStart = 0;
       gunInspectStart = 0;
       audio.cancelInspect();
     }

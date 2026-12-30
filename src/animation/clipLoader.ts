@@ -19,8 +19,66 @@ interface JsonClipIndex {
 }
 
 const clipCache = new Map<string, THREE.AnimationClip>();
+const auditScoreCache = new Map<string, number>();
+const inFlightIndexCache = new Map<string, Promise<JsonClipIndex | null>>();
+const inFlightClipCache = new Map<string, Promise<JsonClipData | null>>();
+const MAX_CONCURRENT_FETCHES = 6;
+
 let loggedPlaceholderWarning = false;
 const loggedMissingClipWarnings = new Set<string>();
+
+/** Returns cached clip audit minScore values without re-fetching any JSON files. */
+export const getClipAuditScores = (): ReadonlyMap<string, number> => auditScoreCache;
+
+declare const process: { cwd(): string } | undefined;
+
+const fetchJsonWithDedup = <T>(
+  url: string,
+  cache: Map<string, Promise<T | null>>,
+): Promise<T | null> => {
+  const existing = cache.get(url);
+  if (existing) return existing;
+  const p = (async (): Promise<T | null> => {
+    try {
+      if (typeof window === 'undefined' && typeof process !== 'undefined') {
+        const fsMod = 'node:' + 'fs';
+        const pathMod = 'node:' + 'path';
+        // @ts-ignore - node:fs is not typed in browser-only tsconfig
+        const fs = await import(/* @vite-ignore */ fsMod);
+        // @ts-ignore - node:path is not typed in browser-only tsconfig
+        const path = await import(/* @vite-ignore */ pathMod);
+        const resolved = path.resolve(process.cwd(), 'public', url.replace(/^\.\//, ''));
+        return JSON.parse(fs.readFileSync(resolved, 'utf8')) as T;
+      }
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      return (await res.json()) as T;
+    } catch (err) {
+      console.warn(`[clipLoader] Failed to fetch ${url}:`, err);
+      return null;
+    }
+  })();
+  cache.set(url, p);
+  return p;
+};
+
+const runWithConcurrency = async <T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> => {
+  let cursor = 0;
+  const runner = async (): Promise<void> => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      await worker(items[idx]);
+    }
+  };
+  const workers: Promise<void>[] = [];
+  const count = Math.min(Math.max(1, limit), items.length);
+  for (let i = 0; i < count; i++) workers.push(runner());
+  await Promise.all(workers);
+};
 
 /**
  * Collects all bone/node names under a skeleton root so reworked clips can be
@@ -111,35 +169,44 @@ export const loadContractClips = async (opts: LoadClipsOptions): Promise<Map<str
     }
   }
 
-  // 2) Try loading reworked clips from assets/animations/index.json
+  // 2) Try loading reworked clips from assets/animations/index.json (deduped + throttled)
   let loadedAnyJson = false;
   try {
-    const res = await fetch(`${baseUrl}/index.json`);
-    if (res.ok) {
-      const index = (await res.json()) as JsonClipIndex;
-      if (Array.isArray(index.clips)) {
-        await Promise.all(
-          index.clips.map(async (item) => {
-            const existing = clipCache.get(item.name);
-            if (existing) {
-              result.set(existing.name, existing);
-              loadedAnyJson = true;
-              return;
-            }
-            const clipRes = await fetch(`${baseUrl}/${item.file}`);
-            if (!clipRes.ok) return;
-            const json = (await clipRes.json()) as JsonClipData;
-            const clip = buildClipFromJson(json);
-            validateClipBones(clip, boneNames);
-            clipCache.set(clip.name, clip);
-            result.set(clip.name, clip);
-            loadedAnyJson = true;
-          }),
+    const index = await fetchJsonWithDedup<JsonClipIndex>(
+      `${baseUrl}/index.json`,
+      inFlightIndexCache,
+    );
+    if (index && Array.isArray(index.clips)) {
+      await runWithConcurrency(index.clips, MAX_CONCURRENT_FETCHES, async (item) => {
+        const existing = clipCache.get(item.name);
+        if (existing) {
+          result.set(existing.name, existing);
+          loadedAnyJson = true;
+          return;
+        }
+        const json = await fetchJsonWithDedup<JsonClipData & { audit?: { minScore?: number } }>(
+          `${baseUrl}/${item.file}`,
+          inFlightClipCache,
         );
-      }
+        if (!json) return;
+        if (typeof json.audit?.minScore === 'number') {
+          auditScoreCache.set(json.name, json.audit.minScore);
+        }
+        const cachedAfterWait = clipCache.get(json.name);
+        if (cachedAfterWait) {
+          result.set(cachedAfterWait.name, cachedAfterWait);
+          loadedAnyJson = true;
+          return;
+        }
+        const clip = buildClipFromJson(json);
+        validateClipBones(clip, boneNames);
+        clipCache.set(clip.name, clip);
+        result.set(clip.name, clip);
+        loadedAnyJson = true;
+      });
     }
-  } catch {
-    // Graceful fallback when assets/animations/ does not exist yet
+  } catch (err) {
+    console.warn('[clipLoader] Error loading animation clips:', err);
   }
 
   if (!loadedAnyJson && (!opts.gltfAnimations || opts.gltfAnimations.length === 0)) {
@@ -149,7 +216,7 @@ export const loadContractClips = async (opts: LoadClipsOptions): Promise<Map<str
     }
   }
 
-  // 3) Ensure all 42 contract clip names exist (placeholders log warning ONCE per clip)
+  // 3) Ensure all 34 contract clip names exist (placeholders log warning ONCE per clip)
   for (const entry of CLIP_CONTRACT) {
     if (!result.has(entry.name)) {
       if (!loggedMissingClipWarnings.has(entry.name)) {

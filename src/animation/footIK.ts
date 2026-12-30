@@ -123,7 +123,8 @@ export class FootIKSolver {
     this.telemetry.pelvisOffsetY = this.smoothedPelvisOffset;
 
     if (bones.pelvis) {
-      bones.pelvis.position.y -= this.smoothedPelvisOffset * 0.025;
+      // root has +90° X rotation: local Z is -world Y (local Y is world forward/back Z)
+      bones.pelvis.position.z += this.smoothedPelvisOffset * 0.025;
     }
     this.applyKneeClamp(bones.thighL, bones.calfL, distL - this.smoothedPelvisOffset, plantedL);
     this.applyKneeClamp(bones.thighR, bones.calfR, distR - this.smoothedPelvisOffset, plantedR);

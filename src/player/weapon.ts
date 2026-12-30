@@ -29,10 +29,7 @@ export class Weapon {
   }
 
   get visualScoped(): boolean {
-    if (!this.def.scoped || this.zoomLevel === 0 || this.ammo <= 0 || this.reloadRemaining > 0 || this.deployRemaining > 0) return false;
-    if (this.cycleRemaining <= 0) return true;
-    const elapsed = this.def.cycleTime - this.cycleRemaining;
-    return elapsed < 0.12 || elapsed > 1.12;
+    return this.isScoped;
   }
 
   get isScoped(): boolean {

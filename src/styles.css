@@ -368,8 +368,6 @@ kbd {
 .low-hp-pulse { background: radial-gradient(ellipse at center, transparent 52%, rgba(217, 56, 46, 0.38) 100%); }
 .low-hp-pulse.active { opacity: 1; animation: hp-heartbeat 1.05s ease-in-out infinite; }
 @keyframes hp-heartbeat { 0%, 100% { opacity: 0.52; } 22% { opacity: 0.95; } 44% { opacity: 0.48; } 66% { opacity: 0.88; } }
-.katana-aura { background: radial-gradient(ellipse at center, transparent 58%, rgba(46, 196, 255, 0.22) 100%); }
-.katana-aura.active { opacity: 1; animation: aura-breathe 1.4s ease-in-out infinite; }
 @keyframes aura-breathe { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
 
 /* ---- Crosshair & Center Combat Cues ---- */
@@ -467,24 +465,6 @@ kbd {
 .hitmarker.qi i { background: var(--cyan); width: 12px; height: 2px; box-shadow: 0 0 8px #1ea7ff; }
 .hitmarker.kill i { background: #ff4c44; width: 12px; height: 2.5px; box-shadow: 0 0 6px #ff1e1e; }
 
-.damage-arc {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 180px;
-  height: 180px;
-  margin: -90px 0 0 -90px;
-  border-radius: 50%;
-  border: 5px solid transparent;
-  border-top-color: rgba(255, 68, 58, 0.92);
-  box-shadow: inset 0 14px 18px -12px rgba(255, 58, 48, 0.65);
-  opacity: 0;
-  pointer-events: none;
-  transform: rotate(var(--dmg-angle, 0deg));
-}
-.damage-arc.active { animation: dmg-arc-fade 0.55s ease-out forwards; }
-@keyframes dmg-arc-fade { 0% { opacity: 1; } 100% { opacity: 0; } }
-
 .damage-feed {
   position: absolute;
   left: 50%;
@@ -498,27 +478,6 @@ kbd {
 .damage-number.leg { color: #e3b665; }
 .damage-number.head { color: #ff6a5c; }
 @keyframes damage-rise { to { opacity: 0; transform: translateY(-20px); } }
-
-/* ---- Katana Charge Bar ---- */
-.katana-charge {
-  position: absolute;
-  left: 50%;
-  top: calc(50% + 122px);
-  width: 224px;
-  transform: translateX(-50%);
-  padding: 8px 10px;
-  background: rgba(10, 16, 24, 0.8);
-  border: 1px solid rgba(56, 164, 255, 0.45);
-  border-radius: 4px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 18px rgba(30, 167, 255, 0.16);
-  backdrop-filter: blur(4px);
-}
-.katana-charge-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 5px; font-size: 12px; letter-spacing: 0.08em; color: #bde8ff; }
-.katana-charge-head strong { font-size: 13px; font-variant-numeric: tabular-nums; color: #e6f8ff; }
-.katana-charge-track { width: 100%; height: 7px; background: rgba(20, 34, 48, 0.92); border-radius: 999px; overflow: hidden; border: 1px solid rgba(110, 195, 255, 0.22); }
-.katana-charge-track i { display: block; width: 0%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #1278ff 0%, #1ea7ff 55%, #9eeeff 100%); box-shadow: 0 0 12px rgba(30, 167, 255, 0.85); }
-.katana-charge.ready { border-color: #8be8ff; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.48), 0 0 22px rgba(90, 220, 255, 0.42); animation: qi-pulse 1.1s ease-in-out infinite; }
-@keyframes qi-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.82; } }
 
 /* ---- Bottom-Right Status Plate & Weapon Strip ---- */
 .hud-bottom {
@@ -554,11 +513,7 @@ kbd {
   background: var(--accent);
   border-color: var(--accent-2);
 }
-.weapon-strip button.active.katana-slot {
-  color: #061821;
-  background: #6ee2ff;
-  border-color: #b8f2ff;
-}
+
 .weapon-strip kbd { min-width: 15px; min-height: 15px; padding: 0 3px; font-size: 9px; border-bottom-width: 1px; }
 
 .hud-bottom-plate {

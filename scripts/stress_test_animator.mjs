@@ -139,13 +139,13 @@ try {
 
   const realClips = loadRealProceduralClips();
   const realCount = realClips.length;
-  const placeholderCount = 42 - realCount;
-  console.log(`Loaded clips: ${realCount} real + ${placeholderCount} placeholder = 42 total`);
+  const placeholderCount = 34 - realCount;
+  console.log(`Loaded clips: ${realCount} real + ${placeholderCount} placeholder = 34 total`);
 
   const animator = new CharacterAnimator(scene);
   await animator.init({ gltfAnimations: realClips });
 
-  assert.equal(animator.clips.size, 42, `Expected 42 clips, got ${animator.clips.size}`);
+  assert.equal(animator.clips.size, 34, `Expected 34 clips, got ${animator.clips.size}`);
   assert.equal(animator.springs.primaryCount, 36, `Expected 36 primary springs, got ${animator.springs.primaryCount}`);
 
   const report = animator.runStressTest();
