@@ -104,6 +104,10 @@ export class Weapon {
     if (this.ammo === 0) {
       this.zoomLevel = 0;
       this.scopeBeforeCycle = 0;
+      if (this.def.bolt) {
+        // Skip empty bolt cycle so auto-reload (and manual reload) starts immediately
+        this.cycleRemaining = 0;
+      }
     } else if (this.def.bolt) {
       this.scopeBeforeCycle = this.zoomLevel;
     }

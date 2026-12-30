@@ -600,8 +600,11 @@ export const applyViewmodelWeaponPose = (
   model.group.visible = true;
 
   const mount = WEAPON_MOUNT_OFFSETS[wid];
-  // During FPV sniper bolt cycle, keep the weapon mesh at its idle/hip position
-  const ads = wid === 'sniper' && anim.state === 'BOLTING' ? 0 : anim.adsBlend;
+  // During FPV sniper bolt cycle or reload, lock viewmodel at hip/reload pose (never slide through ADS)
+  const ads =
+    wid === 'sniper' && (anim.state === 'BOLTING' || anim.state === 'RELOADING')
+      ? 0
+      : anim.adsBlend;
   const s = anim.sway;
 
   // Base + ADS interpolation + sway + recoil + unequip lower

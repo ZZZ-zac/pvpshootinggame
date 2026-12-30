@@ -314,6 +314,9 @@ export class WeaponAnimator {
         this.reloadProgress = 0;
         this.reloadLock = true;
         this.returnToAds = false;
+        // Snap ADS blend & recoil to 0 so AWP enters reload immediately without shifting away and back
+        this.adsBlend = 0;
+        this.recoilOffset.set(0, 0, 0);
         this.setActiveClip(`${id}_reload`, 0.10);
         break;
       case 'UNEQUIPPING':
@@ -375,15 +378,19 @@ export class WeaponAnimator {
         });
       }
 
-      // ADS blend ramp (0 -> 1 over 0.18s rifle / 0.22s sniper)
-      const adsTarget =
-        id && (this.state === 'ADS' || (this.state === 'FIRING' && this.returnToAds) || (this.state === 'BOLTING' && this.returnToAds))
-          ? 1
-          : 0;
-      const adsDur = spec?.adsDuration ?? 0.18;
-      const adsStep = dt / Math.max(0.05, adsDur);
-      if (this.adsBlend < adsTarget) this.adsBlend = Math.min(adsTarget, this.adsBlend + adsStep);
-      else if (this.adsBlend > adsTarget) this.adsBlend = Math.max(adsTarget, this.adsBlend - adsStep);
+      // ADS blend ramp (0 -> 1 over 0.18s rifle / 0.22s sniper); instant 0 while reloading
+      if (this.state === 'RELOADING') {
+        this.adsBlend = 0;
+      } else {
+        const adsTarget =
+          id && (this.state === 'ADS' || (this.state === 'FIRING' && this.returnToAds) || (this.state === 'BOLTING' && this.returnToAds))
+            ? 1
+            : 0;
+        const adsDur = spec?.adsDuration ?? 0.18;
+        const adsStep = dt / Math.max(0.05, adsDur);
+        if (this.adsBlend < adsTarget) this.adsBlend = Math.min(adsTarget, this.adsBlend + adsStep);
+        else if (this.adsBlend > adsTarget) this.adsBlend = Math.max(adsTarget, this.adsBlend - adsStep);
+      }
 
       // Support hand IK blend (0->1 over 0.1s when equipped & not reloading/unequipping)
       const ikTarget =
