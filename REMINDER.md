@@ -1,49 +1,68 @@
 # Technical Reminder (`cs2training` / `cs2-awp-training`)
 
-Detailed engineering reference for exact constants, module contracts, physics/combat invariants, networking, animations, game-feel hooks, and known gotchas.
+Detailed engineering reference for exact constants, module contracts, animation/IK invariants, physics/combat rules, networking, performance pools, and known gotchas.
 
 ---
 
 ## 1. Environment & Stack
 
 - **Package**: `cs2-awp-training` v1.0.0 (`type: module`)
-- **Runtime / Build**: TypeScript `^5.9.3`, Vite `^7.1.7`, Three.js `^0.180.0`
+- **Runtime / Build**: TypeScript `^5.9.3`, Vite `^7.1.7`, Three.js `^0.180.0` (`@types/three ^0.180.0`)
 - **Scripts (`package.json`)**:
   - `npm run dev` → `vite --host 0.0.0.0` (default `localhost:5173`)
   - `npm run build` → `tsc --noEmit && vite build`
   - `npm run preview` → `vite preview --host 0.0.0.0` (default `localhost:4173`)
-- **Git**: `.git` and `.github` exist at project root (`origin: https://github.com/ZZZ-zac/pvpshootinggame.git`).
-- **Workflow rule**: Always include the copy-pasteable `git add ... && git commit -m "..." && git push origin main` command after code updates (never execute `git push` via tool).
+- **Animation stress test**: `node scripts/stress_test_animator.mjs` (34 real clips)
+- **Git**: `.git` and `.github` exist at project root (`origin: https://github.com/ZZZ-zac/pvpshootinggame.git`, branch `main`).
+- **Workflow rule**: Do **NOT** append GitHub push commands or reminders after code updates unless the user explicitly asks to push.
 - **PeerJS**: Loaded globally from CDN script tag in `index.html` (`peerjs@1.5.4`); no npm package installed.
-- **Unused asset on disk**: `public/audio/awp-msg.mp3` (all active weapon sounds are synthesized in `src/audio/sounds.ts`).
-- **Build note**: Run `npm run build` in a local terminal where `node` is on `PATH`.
+- **Character asset**: `public/models/asteria_winter.glb` (504 joints, height `1.7848m`, `ASTERIA_SCALE = 40`, SHA-256: `bfcfdcd3d3af73db4a5bfacb92ea70a691ed632b8de6ad09e65f1bcaf662a544`). **Do NOT modify.**
+- **Build note**: Run `npm run build` and `node scripts/stress_test_animator.mjs` in a local terminal where `node`/`npm` are on `PATH`. Never fabricate PASS results if `node`/`npm` are unavailable.
 
 ---
 
 ## 2. Module Map (`src/`)
 
-| File | Responsibility |
+| File / Directory | Responsibility |
 | --- | --- |
-| `src/config.ts` | `CS2` physics/FOV constants, `WEAPONS`, `WEAPON_ORDER`, `HITBOX_MULTIPLIERS`, `calculateCs2Damage()`, `BAYS`, `PVP_SPAWNS`, `TEAM_SPAWNS`, `PEEK_CORNERS`, `MID_DOORS`, `ELEVATION_PLATFORMS`, `defaultSettings()`. |
+| `src/config.ts` | `CS2` physics/FOV constants, `WEAPONS`, `WEAPON_ORDER` (`['awp','ak47','m4a1','m4a4','deagle']`), `HITBOX_MULTIPLIERS`, `calculateCs2Damage()`, `BAYS`, `PVP_SPAWNS`, `TEAM_SPAWNS`, `PEEK_CORNERS`, `MID_DOORS`, `ELEVATION_PLATFORMS`, `defaultSettings()`. |
 | `src/core/clock.ts` | `FixedClock` (64 / 128 tick accumulator, `dt` clamp `250ms`, max `12` ticks/frame), `nowMs`, `clamp`, `lerp`, `degreesToRadians`. |
-| `src/core/keybinds.ts` | 15 remappable `KeybindAction` entries (including `knife: 'KeyX'`, `charge: 'KeyE'`, `inspect: 'KeyI'`), `DEFAULT_KEYBINDS`, `KEYBIND_LIST`, `formatKeyCode()`, `loadKeybinds()`, `saveKeybinds()` (`localStorage` key `cs2lab-keybinds-v1`). |
-| `src/core/input.ts` | `InputManager` — pointer lock management, `getCoalescedEvents()` mouse sampling, time-stamped event queue (`drain(until)`), dispatches `reload`, `weapon`, `knife`, `inspect`, `chargeDown`/`chargeUp`, `bay`, `resetStats`, `mute`, `panel`, `mode`. |
+| `src/core/keybinds.ts` | `KeybindAction` definitions, `DEFAULT_KEYBINDS`, `KEYBIND_LIST`, `formatKeyCode()`, `loadKeybinds()`, `saveKeybinds()` (`localStorage` key `cs2lab-keybinds-v1`). Note: `knife`/`charge` slots remain in the type table, though Katana is removed from `WEAPON_ORDER` and `main.ts`. |
+| `src/core/input.ts` | `InputManager` — pointer lock management, `getCoalescedEvents()` mouse sampling, time-stamped event queue (`drain(until)`). |
 | `src/player/movement.ts` | `Collider` (with optional `slopeZ`), `MotionState`, `wishDirection()`, `applyFriction()`, `accelerate()`, `hasHeadroom()`, `tryStepUp()`, `moveWithCollisions()`, `stepMovement()`, `jump()`. |
 | `src/player/player.ts` | `Player` class — camera YXZ order, CS2 FOV-scaled look sensitivity, `prepareShotRecoil()`, `addRecoil()`, `resetRecoil()`, `viewRecoilTracking = 0.45`, crouch/stand eye height lerp, and `camera.rotation.z = 0` reset inside `syncCamera()`. |
-| `src/player/weapon.ts` | `Weapon` state machine (`READY` / `BOLT` / `RELOAD` / `DEPLOY` / `EMPTY`), `visualScoped` (unscopes briefly mid-bolt `0.12s..1.12s`), `singleCycleTime` tap penalty, `currentMaxSpeed`, melee ammo preservation (`if (!this.def.melee) this.ammo--`). |
-| `src/player/viewmodel.ts` | First-person PBR gun models, `buildLeftHand()`, `buildKatana()` (`bladePivot` for flourish/sheath/slash animations). Zero Karambit references remain. |
-| `src/combat/hitscan.ts` | `isShotAccurate()`, `computeSpreadDegrees()`, `traceShot()` (random disk spread, cover-first raycast intersection against `coverMeshes` before target hitboxes). |
-| `src/targets/model.ts` | `createTargetModel()` — shared mode-colored materials, helmet mesh, `TargetAnimRig` (`torso`, `armLeft`, `armRight`, `legLeft`, `legRight`) with hitboxes nested inside shoulder/hip pivots. |
-| `src/targets/target.ts` | `Target` class — HP, death collapse (`rotation.z → π/2`), randomized respawn delay (`700–1200ms`), reaction timing, articulated movement animation, non-lethal `hitFlinch`, and per-target `HIT_FLASH_MAT` material swap (`restoreFlash()`). |
-| `src/targets/behaviors.ts` | Pose generators for all 10 `TargetMode` values and `PeekStyle` (`mixed`, `wide`, `jiggle`, `crouch`). |
+| `src/player/weapon.ts` | `Weapon` state machine (`READY` / `BOLT` / `RELOAD` / `DEPLOY` / `EMPTY`), `visualScoped`, `singleCycleTime` tap penalty, `currentMaxSpeed`, empty-mag AWP bolt skip (`if (this.ammo === 0 && this.def.bolt) this.cycleRemaining = 0`). |
+| `src/player/viewmodel.ts` | First-person PBR gun models, `buildLeftHand()`, `buildRightHand()`, `applyViewmodelWeaponPose()` synced to `WeaponAnimatorOutput` (locks `ads = 0` during sniper `BOLTING` or `RELOADING`). |
+| `src/animation/CharacterAnimator.ts` | Main 34-clip character animation controller with additive upper-body weapon blending. |
+| `src/animation/WeaponAnimator.ts` | Shared single-source-of-truth FP/TP weapon state machine (`sniper` / `rifle`); `idleClipFor()` uses `sniper_idle` / `rifle_idle` (matches `*_reload` chest height); `enterState('RELOADING')` snaps `adsBlend = 0` and clears `recoilOffset`. |
+| `src/animation/supportHandIK.ts` | Zero-allocation two-bone arm IK solver: `solve()` (left hand -> forend, `elbowSign = -1`) and `solveRight()` (right hand -> pistol grip, `elbowSign = 1`), refreshing post-bend `hand` world position before aiming `upperarm`. |
+| `src/animation/footIK.ts` | Grounded foot placement IK. |
+| `src/animation/locomotionBlend.ts` | 2D directional strafe & locomotion blending. |
+| `src/animation/hitReactions.ts` | Directional hit flinch, heavy stagger, knockdown/get-up state handling. |
+| `src/animation/springBones.ts` | Secondary spring-damper physics for cloth/hair/scarf chains. |
+| `src/animation/proceduralLayer.ts` | Procedural additive motion layer. |
+| `src/animation/cameraCoupling.ts` | Camera pitch/yaw coupling helpers. |
+| `src/animation/stateMachine.ts` | Character animation state machine. |
+| `src/animation/clipContract.ts` | 34-clip contract definitions and `METERS_TO_UNITS`. |
+| `src/animation/clipLoader.ts` | Runtime JSON clip loader reading `public/assets/animations/index.json`. |
+| `src/animation/devPanel.ts` | In-game TPV animation overlay panel toggled with `V`. |
+| `src/models/cheyanne.ts` | `asteria_winter.glb` loader (`ASTERIA_SCALE = 40`, `cloned.rotation.y = Math.PI`), composable pose pipeline, `TP_WEAPON_OFFSETS`, `FINGER_SURFACE_OFFSETS`, 12 native morph target facial expressions, cloth/hair spring chains, and 5 TP weapon meshes. |
+| `src/hitboxes/characterHitboxSpec.ts` | Character hitbox specs. |
+| `src/hitboxes/characterHitboxes.ts` | Character hitbox rig builder. |
+| `src/effects/pools.ts` | `FixedObjectPool` and `POOL_SIZES` for tracers, decals, dust puffs, shells, muzzle, and damage indicators. |
+| `src/combat/hitscan.ts` | `isShotAccurate()`, `computeSpreadDegrees()`, `traceShot()` (random disk spread, cover-first raycast intersection). |
+| `src/targets/model.ts` | Articulated target rig (`torso`, `armLeft/Right`, `legLeft/Right`) with hitboxes inside pivots. |
+| `src/targets/target.ts` | HP, death collapse, respawn (`700–1200ms`), reaction timing, `hitFlinch`, per-target `HIT_FLASH_MAT` swap (`restoreFlash()`). |
+| `src/targets/behaviors.ts` | Pose generators for all 10 `TargetMode` values and `PeekStyle`. |
 | `src/targets/spawner.ts` | Target pool lifecycle and active hitbox mesh list. |
-| `src/world/arena.ts` | Main Range (`main`), East Peek Wing (`peek`), and West Gap/Elevation Wing (`west`; wooden Mid Doors added only to `colliders` so bullets penetrate). |
+| `src/world/arena.ts` | Main Range (`main`), East Peek Wing (`peek`), West Gap/Elevation Wing (`west`; penetrable Mid Doors). |
 | `src/world/battlemap.ts` | `buildBattleMap()` — 3600×3600 u compound at `BATTLE_ORIGIN (4400, -1400)` with 14 `BATTLE_TARGETS`. |
-| `src/world/pvpmap.ts` | `buildPvpArena()` — expanded 3600×3600 u Skyline Citadel (`X: 6400..10000, Z: -2600..1000`) with 6 vertical elevations (`F0`, `Site B`, `F1`–`F4`), smooth `slopeZ` ramps, framed window walls, callout plaques, and ballistic shields on all layers. |
-| `src/net/pvp.ts` | `PvPNetwork` — PeerJS WebRTC rooms (`cs2lab-<CODE>`), STUN servers, auto-balanced `blue`/`gold` teams, `~30 Hz` state sync (`33ms`), `roundEnd`/`roundStart` loop (`2500ms` reset), articulated `RemoteAvatar` with canvas nameplates, HP bars, `hitFlinch`, and `hitFlashUntil` scale pulse. |
-| `src/audio/sounds.ts` | `TrainingAudio` — `DynamicsCompressorNode` master bus + CS2-layered `SHOT_PROFILES`, distance-attenuated `shot(weaponId, volumeScale, lowpassHz)`, `metalClink()`, `metalScrape()`, `bolt()`, `reload()`, `inspect()` / `cancelInspect()`, `shellClink(metal, intensity)`, `lowAmmo()`, `dryFire()`, `footstep()`, `land()`, `updateWind()`, `multiKill()`, `katanaDraw()`, `katanaChargeReady()`. |
-| `src/ui/hud.ts` | DOM bindings for HUD stats, FPS, HP bar, `#katana-charge`, `#crosshair` (`.snap` counter-strafe pulse & `--bloom`), `#damage-arc`, `#elevation-badge`, `#killfeed`, `#round-banner`, PvP scoreboard, mode kill counts, settings panel, and keybind rebinding UI. |
-| `src/main.ts` | Loop orchestration, `SHELL_SPECS`, `lastGunId` + `toggleKnife()`, AK-47 underhand reverse-grip reload, per-weapon inspect (`GUN_INSPECT_DURATIONS`), Katana 5-phase flourish → left-side sheath → `E` charge → `380 u/s` boost → dual-slash `拔刀斬`, 3-hit AoE melee cleave (`120 u`), all 10 tactile game-feel hooks (`camRoll`, `crosshairBloom`, `hitstopUntil`, `slashNudgeX/Y`, footfall dip, shell clinks, distance-attenuated remote shots, directional damage arc, low-ammo & dry-fire cues). |
+| `src/world/pvpmap.ts` | `buildPvpArena()` — 3600×3600 u Skyline Citadel (`F0`, `Site B`, `F1`–`F4`), smooth `slopeZ` ramps, framed windows, callout plaques, ballistic shields. |
+| `src/net/pvp.ts` | `PvPNetwork` — PeerJS WebRTC rooms (`cs2lab-<CODE>`), Blue/Gold teams, `~30 Hz` sync (`33ms`), LOD culling (`getLodStats`), round loop (`2500ms`), `RemoteAvatar`. |
+| `src/audio/sounds.ts` | `TrainingAudio` — Web Audio compressor bus, distance-attenuated `shot()`, `shellClink()`, `lowAmmo()`, `dryFire()`, `inspect()` / `cancelInspect()`, `bolt()`, `reload()`, `footstep()`, `land()`, `updateWind()`, `hit()`, `multiKill()`. |
+| `src/ui/hud.ts` | HUD stats, FPS, HP bar, `#crosshair` (`.snap` & `--bloom`), `#damage-arc`, `#elevation-badge`, `#killfeed`, `#round-banner`, PvP scoreboard, settings panel, keybind UI. |
+| `src/ui/profilerHud.ts` | Dev-mode Profiler HUD (`P` key) displaying FPS, frame times, draw calls, triangles, animators, `avgStepMs`, LOD stats, and pool usage. |
+| `src/main.ts` | Loop orchestration, FPV/TPV (`V`), `WeaponAnimator` + `CharacterAnimator` lockstep, right-shoulder rifle pocket anchor + dual-hand IK (`solveRight` + `solve`), `TP_MUZZLE_OFFSETS` tracer origin, stationary `testBot` (`(0, 0, -260)`), object pools, and Profiler HUD wiring. |
 
 ---
 
@@ -60,12 +79,11 @@ Detailed engineering reference for exact constants, module contracts, physics/co
 - `stepHeight: 18`
 - `walkSpeedMultiplier: 0.52`, `crouchSpeedMultiplier: 0.34`
 - `accurateStopSpeed: 5` u/s
-- `horizontalFov: 90` (`4:3` Hor+, ~`73.74°` vertical / ~`106.26°` horizontal on `16:9`)
-- `scopedHorizontalFov: [40, 15]`
-- `zoomSensitivityRatio: 1`
-- `viewRecoilTracking: 0.45` (camera shows 45% of aimPunch; bullets follow 100%)
+- `horizontalFov: 90` (`4:3` Hor+), `scopedHorizontalFov: [40, 15]`
+- `zoomSensitivityRatio: 1`, `viewRecoilTracking: 0.45`
 
 ### `WEAPONS` (`src/config.ts`)
+`WEAPON_ORDER = ['awp', 'ak47', 'm4a1', 'm4a4', 'deagle']` (Katana removed).
 
 | ID | Mag / Res | Cycle (Single) | Reload | Deploy | Inspect | Speed (Scoped) | Base Dmg | Armor Pen | HS Mult | Range Mod | Max Range | Stand / Crouch / Move / Jump | Unscoped |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -74,89 +92,53 @@ Detailed engineering reference for exact constants, module contracts, physics/co
 | `m4a1` | `20/60` | `0.1s` (`0.12s`) | `3.07s` | `1.13s` | `2.7s` | `225` | `38` | `0.70` | `3.48` | `0.94` | `2000` | `0.12 / 0.08 / 5.0 / 8.5` | — |
 | `m4a4` | `30/120` | `0.09s` (`0.12s`) | `3.07s` | `1.13s` | `2.6s` | `225` | `33` | `0.70` | `4.0` | `0.97` | `2000` | `0.15 / 0.09 / 5.3 / 9.0` | — |
 | `deagle` | `7/21` | `0.225s` | `2.2s` | `1.0s` | `2.6s` | `230` | `53` | `0.932` | `3.9` | `0.85` | default `6000` | `0.22 / 0.14 / 8.5 / 10.5` | — |
-| `katana` | `1/0` (melee, never decrements) | `1.05s` | `0.1s` | `1.25s` | `1.6s` | `260` | `50` | `1.0` | `1.0` | `1.0` | `700` | `0 / 0 / 0 / 0` | — |
 
-Note: `WeaponDefinition` uses **`magazine`** (NOT `magazineSize`).
-
-### Katana Iaijutsu Constants (`src/main.ts`)
-- `KATANA_SLASH2_DELAY_MS = 500`
-- `KATANA_COMBO_MS = 1020`
-- `KATANA_CHARGE_MS = 1000`
-- `KATANA_CHARGED_SPEED = 380` (base `260`, rooted at `0` during charge)
-- `KATANA_MELEE_RANGE = 120` (`MAX_DIST = KATANA_MELEE_RANGE`, `ARC_COS = 0.35` ~139° cleave cone)
-- `KATANA_MELEE_MS = 380`
-- `KATANA_INSPECT_MS = 1600`
-- `SWORD_QI_SPEED = 500`, `SWORD_QI_DAMAGE = 50`, `SWORD_QI_LIFETIME_MS = 1400`, `SWORD_QI_HALF_WIDTH = 44`, `SWORD_QI_HALF_HEIGHT = 28`
+### Coordinate Conventions & TPV Weapon Offsets (`src/main.ts`, `src/models/cheyanne.ts`)
+- **Unrotated GLB (`asteria_winter.glb`, meters)**: `-X` = right, `+Y` = up, `+Z` = forward.
+- **`localCheyanne.root` (`cloned.rotation.y = Math.PI`, `ASTERIA_SCALE = 40`)**: `+X` = right, `+Y` = up, `-Z` = forward.
+- **Right-shoulder pocket offset** (relative to pre-IK `_waHandRPos`):
+  - `awp`: `(+4.2, +3.0, +0.5)` | `rifles`: `(+4.8, +3.0, +0.5)` | `deagle`: `(0.0, +1.6, +0.5)`
+- **Pistol grip IK targets** (`solveRight`, weapon-local):
+  - `awp`: `(0, -2.1, -0.5)`, `ak47`: `(0, -2.2, -0.5)`, `m4a1`: `(0, -1.9, -0.4)`, `m4a4`: `(0, -2.0, -0.4)`, `deagle`: `(0, -1.8, -0.5)`
+- **Forend support IK targets** (`solve`, weapon-local):
+  - `awp`: `(-0.2, -0.5, -18.0)`, `deagle`: `(-0.5, -1.2, -1.5)`, `rifles`: `(-0.2, -0.4, -15.5)`
+- **`TP_MUZZLE_OFFSETS`** (visual TPV tracer start only; `traceShot()` untouched):
+  - `awp`: `[0, 2.1, -53.6]`, `ak47`: `[0, 1.7, -38.0]`, `m4a1`: `[0, 1.6, -40.75]`, `m4a4`: `[0, 1.6, -36.25]`, `deagle`: `[0, 2.4, -13.25]`
 
 ### Damage Formula & Hitbox Multipliers (`src/config.ts`)
 ```ts
-HITBOX_MULTIPLIERS = {
-  head: 4.0,
-  chest: 1.0,
-  stomach: 0.88,
-  armLeft: 0.75,
-  armRight: 0.75,
-  legLeft: 0.75,
-  legRight: 0.75,
-}
+HITBOX_MULTIPLIERS = { head: 4.0, chest: 1.0, stomach: 0.88, armLeft: 0.75, armRight: 0.75, legLeft: 0.75, legRight: 0.75 }
 ```
 - `distFalloff = Math.pow(weapon.rangeModifier, distance / 500)`
 - `partMult = part === 'head' ? weapon.headshotMultiplier : HITBOX_MULTIPLIERS[part]`
-- `dmg = weapon.baseDamage * distFalloff * partMult`
-- `if (hasArmor) dmg *= weapon.armorPenetration;`
-- Returns `Math.max(1, Math.floor(dmg))`.
-
-### World Coordinates & Bays (`src/config.ts` & `src/world/pvpmap.ts`)
-- `main`: `(0, 64, 0, yaw: 0)`
-- `peek`: `(1800, 64, 220, yaw: 0)` — `PEEK_CORNERS` (6 spots, `mid-right` has `sharedWall: true`)
-- `west`: `(-1680, 64, 220, yaw: 0)` — `MID_DOORS` (`gapWidth: 54`, `wallZ: -680`), `ELEVATION_PLATFORMS` (`topY: 80, 128, 96`)
-- `battle`: `(4400, 64, 220, yaw: 0)` — `BATTLE_ORIGIN (4400, -1400)`, 14 `BATTLE_TARGETS`
-- `pvp`: `(7800, 64, 240, yaw: 0)` — Skyline Citadel `3600 × 3600 u` (`X: 6400..10000, Z: -2600..1000`):
-  - `F0 = 0`, `Site B = 72`, `F1 = 144`, `F2 = 288`, `F3 = 432`, `F4 = 576`.
-  - Extra ballistic shields (`addShield()`) placed across every elevation.
-- **Constraint**: Keep `Dust II` deleted.
-
-### Keybinds (`src/core/keybinds.ts`)
-- `localStorage` key: `cs2lab-keybinds-v1`
-- 15 actions: `forward (KeyW)`, `backward (KeyS)`, `left (KeyA)`, `right (KeyD)`, `walk (ShiftLeft)`, `crouch (ControlLeft)`, `jump (Space)`, `reload (KeyR)`, `weapon (KeyQ)`, `knife (KeyX)`, `charge (KeyE)`, `inspect (KeyI)`, `bay (KeyG)`, `resetStats (KeyF)`, `mute (KeyM)`.
+- `dmg = weapon.baseDamage * distFalloff * partMult` (`*= weapon.armorPenetration` when armored), `Math.max(1, Math.floor(dmg))`.
 
 ---
 
-## 4. Audio System (`src/audio/sounds.ts`)
+## 4. Critical Invariants & Gotchas
 
-Master bus: `DynamicsCompressorNode` (`threshold: -12`, `knee: 14`, `ratio: 8`, `attack: 0.002`, `release: 0.14`).
-- `shot(weaponId = 'awp', volumeScale = 1, lowpassHz?: number)` — layered CS2-style shot synthesis routed through distance-attenuation gain/low-pass chain for remote PvP shots.
-- `shellClink(metal: boolean, intensity = 1)` — brass casing bounce clink (metal skybridge vs. ground).
-- `lowAmmo()` — subtle warning tick when `weapon.def.magazine >= 5` and remaining ammo is in bottom 25%.
-- `dryFire()` — empty-chamber click when pressing fire on `!weapon.def.melee && weapon.ammo === 0 && weapon.phase === 'EMPTY'`.
-- `inspect(weaponId)` / `cancelInspect()` — per-weapon metallic foley synced to `GUN_INSPECT_DURATIONS`; cancelled on fire/reload/scope/switch/unlock.
-- `footstep(metal, intensity)` / `land(metal, intensity)` / `updateWind(level)` — surface-aware movement audio and high-altitude PvP wind.
-- `bolt(weaponId, delay)`, `reload(weaponId)` (with `suspended` resume guard), `katanaDraw()`, `katanaChargeReady()`, `hit()`, `multiKill()`.
-
----
-
-## 5. Critical Invariants & Gotchas
-
-1. **Camera Roll Reset (`src/player/player.ts`, `src/main.ts`)**:
-   - `Player.syncCamera()` **MUST** set `this.camera.rotation.z = 0;`.
-   - `render()` **MUST** assign `player.camera.rotation.z = camRoll;` (NEVER `+=`), or the camera permanently tilts sideways after firing.
-2. **Never Mutate Shared Target Materials (`src/targets/target.ts`, `src/targets/model.ts`)**:
-   - Targets share module-level `MeshStandardMaterial` instances. Mutating `mat.emissive` on hit turns **every** target sharing that material white simultaneously.
-   - Always swap the hit target's visible meshes to dedicated `HIT_FLASH_MAT` and restore original references in `restoreFlash()` (on expiry, kill, and respawn).
-3. **Slope Jump Teleport & Under-Ramp Clipping (`src/player/movement.ts`)**:
-   - On `dx` and `dz` sweeps, push out along the **nearest face** (`penMin` vs `penMax`) and skip push-out when already overlapping and moving away (`wasOverlappingX/Z`).
-   - Guard `tryStepUp` with `if (wasGrounded && ...)`.
-   - Skip horizontal AABB push-out for `box.slopeZ` colliders; handle slope footing in the Y pass (`snapDown` and `onSlopeTop`).
-4. **Articulated Hitbox Sync (`src/targets/model.ts`, `src/net/pvp.ts`)**:
-   - Keep both visible limb meshes and hitboxes parented inside `torso`, `armLeft`, `armRight`, `legLeft`, and `legRight` pivots, and call `group.updateMatrixWorld(true)` after animating targets.
-5. **Katana Melee Safety (`src/main.ts`, `src/player/weapon.ts`)**:
-   - Keep `SHELL_SPECS.katana` defined and `isMelee` checks in `fire()` so melee swings never eject casings, consume ammo, or add recoil.
-   - `Weapon.fire()` must keep `if (!this.def.melee) this.ammo--;`.
-6. **Penetrable West Wing Mid Doors (`src/world/arena.ts`)**:
-   - `leftDoor` and `rightDoor` push only `.collider` to `colliders` and are excluded from `coverMeshes` so bullets pass through.
-7. **PvP State Sync & Friendly Fire (`src/net/pvp.ts`)**:
-   - Peer IDs use prefix `cs2lab-`. State packets throttle at `33ms` (~30 Hz); snap when `distanceToSquared > 350 * 350`.
-   - `getHitboxMeshes()` filters out teammates (`avatar.team !== this.localTeam`).
-   - Host is authoritative for `checkRoundEnd()` and schedules `startRoundNow()` after `2500ms`.
-8. **Node/npm Availability**:
-   - Node/npm is not available in this sandbox shell; never claim `npm run build` passed. Ask the user to verify locally with `npm run dev` / `npm run build`.
+1. **34-Clip `public/assets/animations/index.json` Guard**:
+   - `tools/generate_procedural_clips.mjs` **overwrites `index.json` with only 19 procedural clips**, causing `clipLoader.ts` to register empty placeholders for all 15 manual clips (`sniper_*`, `rifle_*`, `knockdown`, `get_up`). Do **NOT** re-run `generate_procedural_clips.mjs` without restoring the full 34-entry `index.json`.
+2. **Dual-Hand Weapon IK Ordering (`src/main.ts`, `src/animation/supportHandIK.ts`)**:
+   - Capture pre-IK `_waHandRPos` / `_botHandRPos` right after `animator.update(...)`, position `tpRifle` in the right shoulder pocket, call `tpRifle.updateMatrixWorld(true)`, then run `solveRight()` (right hand -> pistol grip) and `solve()` (left hand -> forend).
+   - Never skip the post-bend `lowerarm.updateWorldMatrix(true, true)` + `hand.getWorldPosition()` refresh inside `solveArm()`.
+3. **TPV Tracer vs. Ballistics Separation (`src/main.ts`)**:
+   - Only `spawnTracer()` uses `TP_MUZZLE_OFFSETS` in TPV. `traceShot(origin, aimQuat, ...)` and `result.point` must remain strictly unchanged.
+4. **AWP Empty-Mag Scoped Reload (`src/player/weapon.ts`, `src/animation/WeaponAnimator.ts`, `src/player/viewmodel.ts`)**:
+   - `Weapon.fire()` sets `this.cycleRemaining = 0` when `this.ammo === 0 && this.def.bolt` so `phase` goes straight to `'EMPTY'` and triggers `triggerReload()` on the same tick.
+   - `WeaponAnimator.enterState('RELOADING')` snaps `this.adsBlend = 0` and clears `this.recoilOffset`; `WeaponAnimator.update()` keeps `adsBlend = 0` while `RELOADING`.
+   - `applyViewmodelWeaponPose()` forces `ads = 0` when `wid === 'sniper' && (anim.state === 'BOLTING' || anim.state === 'RELOADING')`.
+5. **Idle Weapon Height (`src/animation/WeaponAnimator.ts`)**:
+   - `idleClipFor()` must return `'sniper_idle'` / `'rifle_idle'` (not `*_ads`) so idle chest height matches `*_reload`.
+6. **Camera Roll Reset (`src/player/player.ts`, `src/main.ts`)**:
+   - `Player.syncCamera()` MUST set `this.camera.rotation.z = 0;`; `render()` MUST assign `player.camera.rotation.z = camRoll;` (never `+=`).
+7. **Never Mutate Shared Target Materials (`src/targets/target.ts`, `src/targets/model.ts`)**:
+   - Always swap the hit target's visible meshes to dedicated `HIT_FLASH_MAT` and restore in `restoreFlash()`.
+8. **Slope Collision (`src/player/movement.ts`)**:
+   - Push out along nearest face, skip when moving away (`wasOverlappingX/Z`), guard `tryStepUp` with `wasGrounded`, and handle `box.slopeZ` in the Y pass.
+9. **Penetrable West Wing Mid Doors (`src/world/arena.ts`)**:
+   - `leftDoor` and `rightDoor` push only `.collider` to `colliders` and are excluded from `coverMeshes`.
+10. **PvP State Sync & Friendly Fire (`src/net/pvp.ts`)**:
+    - Peer IDs use prefix `cs2lab-`. State packets throttle at `33ms` (~30 Hz). `getHitboxMeshes()` filters out teammates.
+11. **Do Not Touch `asteria_winter.glb`**:
+    - Keep `public/models/asteria_winter.glb` SHA-256 unchanged (`bfcfdcd3d3af73db4a5bfacb92ea70a691ed632b8de6ad09e65f1bcaf662a544`).

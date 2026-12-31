@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { TEAM_SPAWNS, type HitboxName, type WeaponId } from '../config';
 import { instantiateCheyanne, onCheyanneReady, STEP_UNITS, type CheyanneInstance } from '../models/cheyanne';
-import { getRemoteLodTier } from '../hitboxes/characterHitboxes';
+import { getRemoteLodTier, REMOTE_LOD_TIERS } from '../hitboxes/characterHitboxes';
+import { SupportHandIKSolver } from '../animation/supportHandIK';
+import { applyWeaponDualHandIK, WeaponMountSolver } from '../animation/weaponMount';
 
 export const DEFAULT_NETWORK_CULL_RADIUS_UNITS = 8000; // 200m at 40 u/m
 
@@ -169,7 +171,22 @@ export interface RemoteAvatar {
   lastVelY?: number;
   lastVelZ?: number;
   targetPlanarSpeed?: number;
+  // WP 3.3B: LOD-throttled CharacterAnimator migration
+  weaponId: WeaponId;
+  lodTier: number;
+  animFrame: number;
+  animAccumDt: number;
+  pendJump: boolean;
+  pendLand: boolean;
+  prevAirborne: boolean;
+  animMount: WeaponMountSolver;
+  supportIK: SupportHandIKSolver;
 }
+
+const ASTERIA_UNITS_PER_METER = 40;
+const ZERO_RECOIL = { x: 0, z: 0 };
+const additiveClipForWeapon = (id: WeaponId): string | null =>
+  id === 'awp' ? 'sniper_idle' : id === 'deagle' ? null : 'rifle_idle';
 
 const N3_INTERP_DELAY_MS = 120; // ~100-150ms interpolation delay
 const N3_MAX_EXTRAP_MS = 200;   // bounded velocity extrapolation; never extrapolates state/weapon
@@ -252,6 +269,18 @@ export class PvPNetwork {
   private lastSendAt = 0;
   networkCullRadiusUnits = DEFAULT_NETWORK_CULL_RADIUS_UNITS;
   private roundResetTimer: number | null = null;
+  /** Local viewpoint used for per-avatar animation LOD selection. */
+  private readonly lodOrigin = new THREE.Vector3();
+  /** Ground/cover meshes used by remote FootIK + ramp normals (near LODs only). */
+  private groundColliders: readonly THREE.Object3D[] = [];
+
+  setLodOrigin(x: number, y: number, z: number): void {
+    this.lodOrigin.set(x, y, z);
+  }
+
+  setGroundColliders(meshes: readonly THREE.Object3D[]): void {
+    this.groundColliders = meshes;
+  }
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -847,6 +876,15 @@ export class PvPNetwork {
       cheyanne: null,
       teamRing,
       disposed: false,
+      weaponId: 'ak47',
+      lodTier: 3,
+      animFrame: Math.floor(Math.random() * 8),
+      animAccumDt: 0,
+      pendJump: false,
+      pendLand: false,
+      prevAirborne: false,
+      animMount: new WeaponMountSolver(),
+      supportIK: new SupportHandIKSolver(),
     };
     onCheyanneReady(() => {
       if (avatar.disposed || avatar.cheyanne) return;
@@ -893,6 +931,7 @@ export class PvPNetwork {
     }
     avatar.lastSnapshotAt = nowMs;
     avatar.targetPlanarSpeed = s.planarSpeed;
+    if (s.weapon) avatar.weaponId = s.weapon;
     avatar.hp = s.hp;
     avatar.alive = s.alive;
     avatar.crouch = s.crouch;
@@ -911,6 +950,14 @@ export class PvPNetwork {
     // N3: interpolation delay (~120ms) + slerped yaw; bounded 200ms extrapolation on snapshot loss
     const interpAlpha = Math.min(1, dt * (1000 / N3_INTERP_DELAY_MS));
     for (const avatar of this.avatars.values()) {
+      const lodDistUnits = Math.hypot(
+        avatar.group.position.x - this.lodOrigin.x,
+        avatar.group.position.y - this.lodOrigin.y,
+        avatar.group.position.z - this.lodOrigin.z,
+      );
+      const tierIdx = REMOTE_LOD_TIERS.indexOf(getRemoteLodTier(lodDistUnits));
+      avatar.lodTier = tierIdx;
+      const tier = REMOTE_LOD_TIERS[tierIdx];
       const sinceSnapMs = avatar.lastSnapshotAt !== undefined ? now - avatar.lastSnapshotAt : 0;
       if (sinceSnapMs > N3_INTERP_DELAY_MS && sinceSnapMs <= N3_INTERP_DELAY_MS + N3_MAX_EXTRAP_MS) {
         // Bounded velocity-only extrapolation (never extrapolates animState or weapon state)
@@ -1005,25 +1052,110 @@ export class PvPNetwork {
         avatar.torso.rotation.z += (-strafeFactor * 0.095 - avatar.torso.rotation.z) * legLerp;
         avatar.torso.rotation.y += (stride * moveFactor * 0.1 * (1 - airBlend) - avatar.torso.rotation.y) * legLerp;
 
-        if (avatar.cheyanne) {
-          avatar.cheyanne.updatePose({
-            time: now,
-            dt,
-            moveFactor,
-            fwdFactor,
-            strafeFactor,
-            stride,
-            movePhase: avatar.movePhase,
+        const justJumped = airborne && !avatar.prevAirborne;
+        const justLanded = !airborne && avatar.prevAirborne;
+        avatar.prevAirborne = airborne;
+        if (justJumped) avatar.pendJump = true;
+        if (justLanded) avatar.pendLand = true;
+        const cheyanne = avatar.cheyanne;
+        const animator = cheyanne?.animator;
+        const animDt = Math.min(dt + avatar.animAccumDt, 1 / 15);
+        avatar.animFrame++;
+        const runAnimator =
+          Boolean(animator) &&
+          (animator as { clips: Map<string, unknown> }).clips.size > 0 &&
+          tier.mixerEveryNFrames > 0 &&
+          (tier.mixerEveryNFrames === 1 || avatar.animFrame % tier.mixerEveryNFrames === 0);
+        if (cheyanne && animator && runAnimator) {
+          // WP 3.3B: remote avatars run the same single-owner CharacterAnimator as the
+          // local player (locomotion blend, spring-bone cloth, FootIK, weapon additive),
+          // throttled per LOD tier (LOD0 1x, LOD2 2x, LOD3 4x).
+          const nonStanding =
+            animator.state === 'HIT_KNOCKDOWN' || animator.state === 'GET_UP' || animator.state === 'LAND';
+          animator.update({
+            rawDelta: animDt,
+            velXUnits: instVx,
+            velZUnits: instVz,
+            verticalVelocityUnits: instVy,
             airborne,
-            vy: avatar.smoothVy,
-            turnRate,
-            landDip: avatar.landDip,
-            hitFlinch: avatar.hitFlinch,
+            crouching: avatar.crouch,
+            justJumped: avatar.pendJump,
+            justLanded: avatar.pendLand,
+            desiredHeadingRad: yaw,
+            aimPitchRad: clampedPitch,
+            landingSpeedUnits: avatar.pendLand ? Math.max(0, -avatar.smoothVy) : 0,
+            aiming: true,
+            weaponAdditiveContext: {
+              aiming: true,
+              activeClipName: additiveClipForWeapon(avatar.weaponId),
+              supportHandIKWeight: 1,
+              advanceTime: !nonStanding,
+            },
+            groundColliders: tierIdx <= 1 ? this.groundColliders : [],
+            fallbackGroundY: avatar.group.position.y,
+            lodDistanceMeters: lodDistUnits / ASTERIA_UNITS_PER_METER,
+          });
+          avatar.pendJump = false;
+          avatar.pendLand = false;
+          avatar.animAccumDt = 0;
+          const animHitFlinch = animator.hitReactions.phase !== 'NONE' ? 1 : 0;
+          cheyanne.updateAnimatorDetails({
+            timeMs: now,
+            dt: animDt,
+            moveFactor,
+            airborne,
+            hitFlinch: animHitFlinch,
             aimPitch: clampedPitch,
-            crouch: avatar.smoothCrouch,
             holdingGun: true,
+            weaponId: avatar.weaponId,
+            fireKick: 0,
             phaseOffset: avatar.targetYaw,
           });
+          const rifle = cheyanne.rifle;
+          if (tier.enableIK && rifle && rifle.visible) {
+            // Decoupled shoulder mount (WP 3.2) + right-grip / left-forend IK.
+            avatar.animMount.update(
+              cheyanne.root,
+              {
+                clavicleR: cheyanne.bones.clavicleR,
+                upperarmR: cheyanne.bones.upperarmR,
+                handR: cheyanne.bones.handR,
+              },
+              rifle,
+              {
+                weaponId: avatar.weaponId,
+                yawRad: avatar.targetYaw,
+                pitchRad: clampedPitch,
+                recoil: ZERO_RECOIL,
+                sway: null,
+                delta: animDt,
+                weight: 1,
+              },
+            );
+            applyWeaponDualHandIK(avatar.supportIK, cheyanne.bones, rifle, avatar.weaponId, 1);
+          }
+        } else {
+          avatar.animAccumDt += dt;
+          if (cheyanne) {
+            cheyanne.updatePose({
+              time: now,
+              dt,
+              moveFactor,
+              fwdFactor,
+              strafeFactor,
+              stride,
+              movePhase: avatar.movePhase,
+              airborne,
+              vy: avatar.smoothVy,
+              turnRate,
+              landDip: avatar.landDip,
+              hitFlinch: avatar.hitFlinch,
+              aimPitch: clampedPitch,
+              crouch: avatar.smoothCrouch,
+              holdingGun: true,
+              phaseOffset: avatar.targetYaw,
+            });
+          }
         }
 
                 avatar.lastAnimPos.copy(avatar.group.position);

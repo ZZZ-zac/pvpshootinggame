@@ -584,13 +584,27 @@ const VIEWMODEL_BASE_POS: [number, number, number] = [20, -19, -32];
 const VIEWMODEL_BASE_ROT_Y = -0.04;
 
 /**
+ * WP 4.2: legacy hip-fire authored offsets from the Weapon/WeaponState machine in
+ * main.ts (bob, reload tilt, inspect showcase, AWP bolt roll, strafe lean). They are
+ * ADDED on top of the shared WeaponAnimator pose by this single writer and scaled by
+ * (1 - ads) so ADS sights stay aligned. Mutable, zero per-frame allocation.
+ */
+export interface ViewmodelAdditivePose {
+  pos: [number, number, number];
+  rot: [number, number, number];
+}
+
+/**
  * Drives the separate FP viewmodel meshes (buildGunModel) directly from the
  * shared WeaponAnimator output so FP and TP stay in lockstep with zero
  * duplicated state machine logic. Does NOT modify buildGunModel structure.
+ * Sole owner of gunModel.group's transform. Muzzle flash, magazine, hammer, bolt,
+ * slide, charging handle and left hand are owned by main.ts.
  */
 export const applyViewmodelWeaponPose = (
   model: GunModel,
   anim: WeaponAnimatorOutput,
+  additive?: ViewmodelAdditivePose | null,
 ): void => {
   const wid = anim.weaponId;
   if (!wid) {
@@ -610,55 +624,16 @@ export const applyViewmodelWeaponPose = (
   // Base + ADS interpolation + sway + recoil + unequip lower
   const unequipDrop = anim.state === 'UNEQUIPPING' ? -14.0 : 0.0;
   const equipLift = anim.state === 'EQUIPPING' ? -4.0 : 0.0;
-  const px = VIEWMODEL_BASE_POS[0] + mount.adsPosition[0] * ads + (s.breathPosX + s.bobPosX) * 40;
-  const py = VIEWMODEL_BASE_POS[1] + mount.adsPosition[1] * ads + (s.breathPosY + s.bobPosY + s.landDipY) * 40 + unequipDrop + equipLift;
-  const pz = VIEWMODEL_BASE_POS[2] + mount.adsPosition[2] * ads + anim.recoilOffset.z * 40;
+  const k = additive ? 1 - ads : 0;
+  const px = VIEWMODEL_BASE_POS[0] + mount.adsPosition[0] * ads + (s.breathPosX + s.bobPosX) * 40 + (additive ? additive.pos[0] * k : 0);
+  const py = VIEWMODEL_BASE_POS[1] + mount.adsPosition[1] * ads + (s.breathPosY + s.bobPosY + s.landDipY) * 40 + unequipDrop + equipLift + (additive ? additive.pos[1] * k : 0);
+  const pz = VIEWMODEL_BASE_POS[2] + mount.adsPosition[2] * ads + anim.recoilOffset.z * 40 + (additive ? additive.pos[2] * k : 0);
 
   model.group.position.set(px, py, pz);
   model.group.rotation.set(
-    s.breathRotX + s.lagRotX + anim.recoilOffset.x * 0.45,
-    VIEWMODEL_BASE_ROT_Y * (1 - ads) + s.breathRotY + s.lagRotY,
-    0,
+    s.breathRotX + s.lagRotX + anim.recoilOffset.x * 0.45 + (additive ? additive.rot[0] * k : 0),
+    VIEWMODEL_BASE_ROT_Y * (1 - ads) + s.breathRotY + s.lagRotY + (additive ? additive.rot[1] * k : 0),
+    additive ? additive.rot[2] * k : 0,
   );
-
-  // Muzzle flash toggle during active fire frame
-  if (model.muzzleFlash) {
-    model.muzzleFlash.visible = anim.state === 'FIRING';
-  }
-
-  // Reload magazine animation (0..0.4 out, 0.4..0.7 in, 0.7..0.85 bolt pull, 0.85..1 ready)
-  if (model.magazine && model.magRestPos && model.magRestRot) {
-    if (anim.state === 'RELOADING') {
-      const p = anim.reloadProgress;
-      let drop = 0;
-      if (p < 0.4) drop = (p / 0.4) * 14;
-      else if (p < 0.7) drop = (1 - (p - 0.4) / 0.3) * 14;
-      model.magazine.position.set(
-        model.magRestPos.x,
-        model.magRestPos.y - drop,
-        model.magRestPos.z,
-      );
-    } else {
-      model.magazine.position.copy(model.magRestPos);
-      model.magazine.rotation.copy(model.magRestRot);
-    }
-  }
-
-  // Bolt / slide / charging handle kick on fire or reload bolt pull (0.7..0.85)
-  const reloadBoltPull =
-    anim.state === 'RELOADING' && anim.reloadProgress >= 0.7 && anim.reloadProgress <= 0.85
-      ? Math.sin(((anim.reloadProgress - 0.7) / 0.15) * Math.PI)
-      : 0;
-  const kickBack = Math.max(anim.state === 'FIRING' ? 1 : 0, reloadBoltPull);
-  if (model.bolt) {
-    model.bolt.position.z = 2.8 + kickBack * 4.5;
-    model.bolt.rotation.z = anim.state === 'BOLTING' ? 0.85 : kickBack * 0.4;
-  }
-  if (model.slide && model.slideRestZ !== undefined) {
-    model.slide.position.z = model.slideRestZ + kickBack * 4.5;
-  }
-  if (model.chargingHandle && model.chargingRestZ !== undefined) {
-    model.chargingHandle.position.z = model.chargingRestZ + kickBack * 4.0;
-  }
 
 };

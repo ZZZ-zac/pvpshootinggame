@@ -1,0 +1,161 @@
+{
+  "generatedAt": "2026-12-31T05:31:33.363Z",
+  "base": "textures/asteria/",
+  "maps": {
+    "body_n": {
+      "file": "textures/asteria/body_n.png",
+      "width": 1024,
+      "height": 1024
+    },
+    "body_rmo": {
+      "file": "textures/asteria/body_rmo.png",
+      "width": 512,
+      "height": 512
+    },
+    "p1_cloth1_n": {
+      "file": "textures/asteria/p1_cloth1_n.png",
+      "width": 1024,
+      "height": 1024
+    },
+    "p1_cloth1_rmo": {
+      "file": "textures/asteria/p1_cloth1_rmo.png",
+      "width": 512,
+      "height": 512
+    },
+    "p1_body1_n": {
+      "file": "textures/asteria/p1_body1_n.png",
+      "width": 512,
+      "height": 1024
+    },
+    "p1_body1_rmo": {
+      "file": "textures/asteria/p1_body1_rmo.png",
+      "width": 256,
+      "height": 512
+    },
+    "p1_body2_n": {
+      "file": "textures/asteria/p1_body2_n.png",
+      "width": 1024,
+      "height": 1024
+    },
+    "p1_body2_rmo": {
+      "file": "textures/asteria/p1_body2_rmo.png",
+      "width": 512,
+      "height": 512
+    },
+    "cloth1_n": {
+      "file": "textures/asteria/cloth1_n.png",
+      "width": 1024,
+      "height": 1024
+    },
+    "cloth1_rmo": {
+      "file": "textures/asteria/cloth1_rmo.png",
+      "width": 512,
+      "height": 512
+    },
+    "cloth2_n": {
+      "file": "textures/asteria/cloth2_n.png",
+      "width": 512,
+      "height": 512
+    },
+    "cloth2_rmo": {
+      "file": "textures/asteria/cloth2_rmo.png",
+      "width": 512,
+      "height": 512
+    },
+    "cloth3_n": {
+      "file": "textures/asteria/cloth3_n.png",
+      "width": 512,
+      "height": 512
+    },
+    "cloth3_rmo": {
+      "file": "textures/asteria/cloth3_rmo.png",
+      "width": 512,
+      "height": 512
+    },
+    "cloth4_n": {
+      "file": "textures/asteria/cloth4_n.png",
+      "width": 128,
+      "height": 128
+    },
+    "cloth4_rmo": {
+      "file": "textures/asteria/cloth4_rmo.png",
+      "width": 128,
+      "height": 128
+    },
+    "hair_spc": {
+      "file": "textures/asteria/hair_spc.png",
+      "width": 512,
+      "height": 512
+    },
+    "ramp": {
+      "file": "textures/asteria/ramp.png",
+      "width": 256,
+      "height": 1
+    },
+    "rampStepped": {
+      "file": "textures/asteria/rampStepped.png",
+      "width": 256,
+      "height": 1
+    }
+  },
+  "materials": {
+    "M_c_AsteriaSSR0101_slg_body_skinuber": {
+      "n": "body_n",
+      "rmo": "body_rmo",
+      "normalScale": 0.55
+    },
+    "M_PMX_FingersNail": {
+      "n": "body_n",
+      "rmo": "body_rmo",
+      "normalScale": 0.45
+    },
+    "M_c_AsteriaSSR0101_slg_P1_cloth1_uber": {
+      "n": "p1_cloth1_n",
+      "rmo": "p1_cloth1_rmo",
+      "normalScale": 0.9
+    },
+    "M_c_AsteriaSSR0101_slg_P1_cloth1Double_uber": {
+      "n": "p1_cloth1_n",
+      "rmo": "p1_cloth1_rmo",
+      "normalScale": 0.9
+    },
+    "M_c_AsteriaSSR0101_slg_P1_body1_uber": {
+      "n": "p1_body1_n",
+      "rmo": "p1_body1_rmo",
+      "normalScale": 0.7
+    },
+    "M_c_AsteriaSSR0101_slg_P1_body2_uber": {
+      "n": "p1_body2_n",
+      "rmo": "p1_body2_rmo",
+      "normalScale": 0.7
+    },
+    "M_c_AsteriaSSR0101_slg_cloth1_uber": {
+      "n": "cloth1_n",
+      "rmo": "cloth1_rmo",
+      "normalScale": 0.85
+    },
+    "M_c_AsteriaSSR0101_slg_cloth1Double_uber": {
+      "n": "cloth1_n",
+      "rmo": "cloth1_rmo",
+      "normalScale": 0.85
+    },
+    "M_c_AsteriaSSR0101_slg_cloth2_uber": {
+      "n": "cloth2_n",
+      "rmo": "cloth2_rmo",
+      "normalScale": 0.85
+    },
+    "M_c_AsteriaSSR0101_slg_cloth3_uber": {
+      "n": "cloth3_n",
+      "rmo": "cloth3_rmo",
+      "normalScale": 0.85
+    },
+    "M_c_AsteriaSSR0101_slg_cloth4_ubertrans": {
+      "n": "cloth4_n",
+      "rmo": "cloth4_rmo",
+      "normalScale": 0.6
+    },
+    "M_c_AsteriaSSR01_slg_hairuber": {
+      "hairSpc": "hair_spc"
+    }
+  }
+}

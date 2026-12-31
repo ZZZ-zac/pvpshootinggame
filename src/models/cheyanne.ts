@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { applyToonToObject, toToonMaterial } from '../render/toon';
+import { loadAsteriaMaps, registerAsteriaMaterial } from '../render/asteriaMaps';
 import type { WeaponId } from '../config';
 import { CharacterAnimator } from '../animation/CharacterAnimator';
 
@@ -138,6 +139,21 @@ export interface CheyannePose {
   phaseOffset?: number;
 }
 
+export interface CheyanneDetailInput {
+  timeMs: number;
+  dt: number;
+  moveFactor: number;
+  airborne: boolean;
+  hitFlinch: number;
+  aimPitch: number;
+  holdingGun: boolean;
+  weaponId: WeaponId;
+  fireKick: number;
+  /** True when the local TPV shoulder/hand mount already owns weapon position and rotation. */
+  weaponPoseExternallyDriven?: boolean;
+  phaseOffset?: number;
+}
+
 export interface CheyanneInstance {
   root: THREE.Group;
   meshes: THREE.SkinnedMesh[];
@@ -145,6 +161,8 @@ export interface CheyanneInstance {
   rifle: THREE.Group | null;
   animator?: CharacterAnimator;
   updatePose: (pose: CheyannePose) => void;
+  /** Non-conflicting FaceMotion (12 morphs), DigitRig finger curl, and TP weapon sync for CharacterAnimator-owned characters. */
+  updateAnimatorDetails: (input: CheyanneDetailInput) => void;
   setFlashMaterial: (flashMat: THREE.Material | null) => void;
 }
 
@@ -298,11 +316,14 @@ export const ensureCheyanneLoaded = (): Promise<THREE.Group | null> => {
                   name.includes('faceuber') ||
                   name.includes('skinuber') ||
                   name.includes('body_d');
-                return toToonMaterial(mat, {
+                const conv = toToonMaterial(mat, {
                   unlit: isUnlitDetail,
                   softFaceRamp: isFaceOrSkin,
                   anisotropy: 4,
                 });
+                // WP 4.1: queue ReadyOrNot/ _n / _rmo / hair _spc / GF2 ramp binding.
+                registerAsteriaMaterial(name, conv);
+                return conv;
               }
               return mat;
             });
@@ -597,6 +618,107 @@ export const instantiateCheyanne = (): CheyanneInstance | null => {
       if (m.morphTargetInfluences && idx < m.morphTargetInfluences.length) {
         m.morphTargetInfluences[idx] = val;
       }
+    }
+  };
+
+  const applyDigitRig = (
+    dt: number,
+    activeWeaponId: WeaponId,
+    tacticalStance: boolean,
+    walkWeight: number,
+    runBlend: number,
+  ): void => {
+    const fingerPreset = FINGER_SURFACE_OFFSETS[activeWeaponId];
+    const targetFingerL = tacticalStance ? fingerPreset.curlL : 0.24 + 0.14 * runBlend * walkWeight;
+    const targetFingerR = tacticalStance ? fingerPreset.curlR : 0.24 + 0.14 * runBlend * walkWeight;
+    const targetThumb = tacticalStance ? fingerPreset.thumb : 0.18;
+    smoothFingerL = damp(smoothFingerL, targetFingerL, 10, dt);
+    smoothFingerR = damp(smoothFingerR, targetFingerR, 10, dt);
+    smoothThumb = damp(smoothThumb, targetThumb, 10, dt);
+
+    for (let i = 0; i < f.fingersL.length; i++) {
+      const k = FINGER_SCALE[Math.floor(i / 3)] ?? 1;
+      applyModelDelta(f.fingersL[i], 0, 0, -smoothFingerL * k * 0.55);
+    }
+    for (let i = 0; i < f.fingersR.length; i++) {
+      const k = FINGER_SCALE[Math.floor(i / 3)] ?? 1;
+      applyModelDelta(f.fingersR[i], 0, 0, smoothFingerR * k * 0.55);
+    }
+    for (const tf of f.thumbsL) applyModelDelta(tf, -smoothThumb * 0.3, 0, -smoothThumb * 0.4);
+    for (const tf of f.thumbsR) applyModelDelta(tf, -smoothThumb * 0.3, 0, smoothThumb * 0.4);
+  };
+
+  const applyFaceMotion = (
+    dt: number,
+    timeMs: number,
+    mRaw: number,
+    airborne: boolean,
+    hitFlinch: number,
+    fireKick: number,
+    tacticalStance: boolean,
+    phaseOffset: number,
+  ): void => {
+    // Eye bones stay strictly neutral so real eyelid morph targets do the blinking
+    if (bones.eyeL) {
+      bones.eyeL.rotation.set(0, 0, 0);
+      bones.eyeL.scale.set(1, 1, 1);
+    }
+    if (bones.eyeR) {
+      bones.eyeR.rotation.set(0, 0, 0);
+      bones.eyeR.scale.set(1, 1, 1);
+    }
+
+    if (morphMeshes.length === 0) return;
+
+    let blinkW = 0;
+    if (timeMs >= nextBlinkAt && blinkElapsed < 0) blinkElapsed = 0;
+    if (blinkElapsed >= 0) {
+      blinkElapsed += dt;
+      const BLINK_DUR = 0.16;
+      if (blinkElapsed >= BLINK_DUR) {
+        blinkElapsed = -1;
+        nextBlinkAt = timeMs + 2400 + Math.random() * 2800;
+      } else {
+        blinkW = Math.sin((blinkElapsed / BLINK_DUR) * Math.PI);
+      }
+    }
+
+    let winkLW = 0;
+    if (!tacticalStance && hitFlinch < 0.05 && timeMs >= nextWinkAt && winkElapsed < 0) {
+      winkElapsed = 0;
+    }
+    if (winkElapsed >= 0) {
+      winkElapsed += dt;
+      const WINK_DUR = 0.45;
+      if (winkElapsed >= WINK_DUR) {
+        winkElapsed = -1;
+        nextWinkAt = timeMs + 10000 + Math.random() * 9000;
+      } else {
+        winkLW = Math.sin((winkElapsed / WINK_DUR) * Math.PI) * 0.9;
+      }
+    }
+
+    const hitW = clamp(hitFlinch, 0, 1);
+    const fireW = clamp(fireKick, 0, 1);
+    const idleRelax = clamp(1 - mRaw * 1.4 - hitW * 2 - fireW * 2, 0, 1);
+    const targets = [
+      clamp(blinkW, 0, 1),                                                  // 0: まばたき
+      winkLW,                                                                // 1: ウィンク
+      0,                                                                     // 2: ウィンク右
+      idleRelax * (tacticalStance ? 0.15 : 0.48),                            // 3: 笑い
+      tacticalStance ? 0.35 + fireW * 0.4 : 0,                               // 4: じと目
+      tacticalStance ? 0.32 + fireW * 0.55 : 0,                              // 5: 怒り
+      hitW * 0.95,                                                           // 6: 困る
+      clamp(hitW * 0.8 + (airborne ? 0.25 : 0), 0, 1),                       // 7: びっくり
+      idleRelax * (0.22 + 0.15 * Math.sin(timeMs * 0.0008 + phaseOffset)),   // 8: 照れ
+      clamp(hitW * 0.7 + fireW * 0.45 + (airborne ? 0.2 : 0), 0, 1),         // 9: あ
+      idleRelax * (tacticalStance ? 0.2 : 0.65),                             // 10: 口角上げ
+      clamp(hitW * 0.55 + fireW * 0.35, 0, 1),                               // 11: 瞳小
+    ];
+    for (let i = 0; i < 12; i++) {
+      const rate = i === MORPH.BLINK ? 30 : 10;
+      smoothMorph[i] = damp(smoothMorph[i], targets[i], rate, dt);
+      setMorph(i, smoothMorph[i]);
     }
   };
 
@@ -907,24 +1029,7 @@ export const instantiateCheyanne = (): CheyanneInstance | null => {
     // -----------------------------------------------------------------------
     // LAYER 4: ABP_DigitRig / FingerSurface_* Per-Weapon Grip
     // -----------------------------------------------------------------------
-    const fingerPreset = FINGER_SURFACE_OFFSETS[activeWeaponId];
-    const targetFingerL = tacticalStance ? fingerPreset.curlL : 0.24 + 0.14 * runBlend * walkWeight;
-    const targetFingerR = tacticalStance ? fingerPreset.curlR : 0.24 + 0.14 * runBlend * walkWeight;
-    const targetThumb = tacticalStance ? fingerPreset.thumb : 0.18;
-    smoothFingerL = damp(smoothFingerL, targetFingerL, 10, dt);
-    smoothFingerR = damp(smoothFingerR, targetFingerR, 10, dt);
-    smoothThumb = damp(smoothThumb, targetThumb, 10, dt);
-
-    for (let i = 0; i < f.fingersL.length; i++) {
-      const k = FINGER_SCALE[Math.floor(i / 3)] ?? 1;
-      applyModelDelta(f.fingersL[i], 0, 0, -smoothFingerL * k * 0.55);
-    }
-    for (let i = 0; i < f.fingersR.length; i++) {
-      const k = FINGER_SCALE[Math.floor(i / 3)] ?? 1;
-      applyModelDelta(f.fingersR[i], 0, 0, smoothFingerR * k * 0.55);
-    }
-    for (const tf of f.thumbsL) applyModelDelta(tf, -smoothThumb * 0.3, 0, -smoothThumb * 0.4);
-    for (const tf of f.thumbsR) applyModelDelta(tf, -smoothThumb * 0.3, 0, smoothThumb * 0.4);
+    applyDigitRig(dt, activeWeaponId, tacticalStance, walkWeight, runBlend);
 
     // -----------------------------------------------------------------------
     // LAYER 5: Real FaceMotion (morphTargetInfluences + safe head tracking)
@@ -941,69 +1046,7 @@ export const instantiateCheyanne = (): CheyanneInstance | null => {
     applyModelDelta(f.neck, s.neckX, s.neckY, 0);
     applyModelDelta(f.head, s.headX, s.headY, s.headZ);
 
-    // Eye bones stay strictly neutral so real eyelid morph targets do the blinking
-    if (bones.eyeL) {
-      bones.eyeL.rotation.set(0, 0, 0);
-      bones.eyeL.scale.set(1, 1, 1);
-    }
-    if (bones.eyeR) {
-      bones.eyeR.rotation.set(0, 0, 0);
-      bones.eyeR.scale.set(1, 1, 1);
-    }
-
-    // Drive the 12 native Asteria Winter facial expression morph targets
-    if (morphMeshes.length > 0) {
-      let blinkW = 0;
-      if (pose.time >= nextBlinkAt && blinkElapsed < 0) blinkElapsed = 0;
-      if (blinkElapsed >= 0) {
-        blinkElapsed += dt;
-        const BLINK_DUR = 0.16;
-        if (blinkElapsed >= BLINK_DUR) {
-          blinkElapsed = -1;
-          nextBlinkAt = pose.time + 2400 + Math.random() * 2800;
-        } else {
-          blinkW = Math.sin((blinkElapsed / BLINK_DUR) * Math.PI);
-        }
-      }
-
-      let winkLW = 0;
-      if (!tacticalStance && pose.hitFlinch < 0.05 && pose.time >= nextWinkAt && winkElapsed < 0) {
-        winkElapsed = 0;
-      }
-      if (winkElapsed >= 0) {
-        winkElapsed += dt;
-        const WINK_DUR = 0.45;
-        if (winkElapsed >= WINK_DUR) {
-          winkElapsed = -1;
-          nextWinkAt = pose.time + 10000 + Math.random() * 9000;
-        } else {
-          winkLW = Math.sin((winkElapsed / WINK_DUR) * Math.PI) * 0.9;
-        }
-      }
-
-      const hitW = clamp(pose.hitFlinch, 0, 1);
-      const fireW = fireKick;
-      const idleRelax = clamp(1 - mRaw * 1.4 - hitW * 2 - fireW * 2, 0, 1);
-      const targets = [
-        clamp(blinkW, 0, 1),                                                   // 0: まばたき
-        winkLW,                                                                 // 1: ウィンク
-        0,                                                                      // 2: ウィンク右
-        idleRelax * (tacticalStance ? 0.15 : 0.48),                             // 3: 笑い
-        tacticalStance ? 0.35 + fireW * 0.4 : 0,                                // 4: じと目
-        tacticalStance ? 0.32 + fireW * 0.55 : 0,                               // 5: 怒り
-        hitW * 0.95,                                                            // 6: 困る
-        clamp(hitW * 0.8 + (pose.airborne ? 0.25 : 0), 0, 1),                   // 7: びっくり
-        idleRelax * (0.22 + 0.15 * Math.sin(pose.time * 0.0008 + phaseOffset)), // 8: 照れ
-        clamp(hitW * 0.7 + fireW * 0.45 + (pose.airborne ? 0.2 : 0), 0, 1),     // 9: あ
-        idleRelax * (tacticalStance ? 0.2 : 0.65),                              // 10: 口角上げ
-        clamp(hitW * 0.55 + fireW * 0.35, 0, 1),                                // 11: 瞳小
-      ];
-      for (let i = 0; i < 12; i++) {
-        const rate = i === MORPH.BLINK ? 30 : 10;
-        smoothMorph[i] = damp(smoothMorph[i], targets[i], rate, dt);
-        setMorph(i, smoothMorph[i]);
-      }
-    }
+    applyFaceMotion(dt, pose.time, mRaw, pose.airborne, pose.hitFlinch, fireKick, tacticalStance, phaseOffset);
 
     // -----------------------------------------------------------------------
     // LAYER 6: Full ABP_PostPhysics (Hair, Bangs, Cape, Pifeng, Skirt, Jacket, Top, Collar, Tape, Chest)
@@ -1152,6 +1195,51 @@ export const instantiateCheyanne = (): CheyanneInstance | null => {
     }
   };
 
+  /**
+   * Single-owner CharacterAnimator companion layer: keeps cloned.position strictly
+   * zeroed, drives DigitRig finger curl and FaceMotion 12 morph targets (neither is
+   * touched by CharacterAnimator clips), and syncs TP weapon visibility/rotation.
+   */
+  const updateAnimatorDetails = (input: CheyanneDetailInput): void => {
+    const dt = clamp(input.dt, 0.001, 0.08);
+    const mRaw = clamp(input.moveFactor, 0, 1);
+    const fireKick = clamp(input.fireKick, 0, 1);
+    const activeWeaponId = input.weaponId;
+    const holdingGun = input.holdingGun;
+    const isSniper = activeWeaponId === 'awp';
+    const isPistol = activeWeaponId === 'deagle';
+
+    // Guarantee zero residual root offset from legacy updatePose bob/crouchDrop
+    if (cloned.position.x !== 0 || cloned.position.y !== 0 || cloned.position.z !== 0) {
+      cloned.position.set(0, 0, 0);
+    }
+
+    applyDigitRig(dt, activeWeaponId, holdingGun, mRaw, smoothstep(0.32, 0.85, mRaw));
+    applyFaceMotion(
+      dt,
+      input.timeMs,
+      mRaw,
+      input.airborne,
+      input.hitFlinch,
+      fireKick,
+      holdingGun,
+      input.phaseOffset ?? 0,
+    );
+
+    rifle.visible = holdingGun;
+    if (rifle.visible) {
+      for (const [id, mesh] of Object.entries(tpvWeapons)) {
+        mesh.visible = id === activeWeaponId;
+      }
+      if (!input.weaponPoseExternallyDriven) {
+        const off = TP_WEAPON_OFFSETS[activeWeaponId];
+        const aim = clamp(input.aimPitch, -1.15, 1.15);
+        const recoilKickX = fireKick * (isSniper ? 0.14 : isPistol ? 0.16 : 0.06);
+        rifle.rotation.set(aim + recoilKickX, off.yaw, 0);
+      }
+    }
+  };
+
   const setFlashMaterial = (flashMat: THREE.Material | null): void => {
     if (flashMat && !isFlashing) {
       isFlashing = true;
@@ -1165,5 +1253,8 @@ export const instantiateCheyanne = (): CheyanneInstance | null => {
     }
   };
 
-  return { root, meshes, bones, rifle, animator, updatePose, setFlashMaterial };
+  return { root, meshes, bones, rifle, animator, updatePose, updateAnimatorDetails, setFlashMaterial };
 };
+
+// WP 4.1: kick off external Asteria PBR companion maps (GLB untouched).
+void loadAsteriaMaps();

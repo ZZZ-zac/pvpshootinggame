@@ -13,6 +13,7 @@ import { AnimationStateMachine } from './stateMachine';
 import { type HitEvent, HitReactionSystem } from './hitReactions';
 import { type ProceduralBones, ProceduralLayer } from './proceduralLayer';
 import { SpringBoneSystem } from './springBones';
+import { ContactShadow } from '../render/contactShadow';
 import { type FootIKBones, FootIKSolver } from './footIK';
 import { CameraCoupling } from './cameraCoupling';
 
@@ -31,6 +32,8 @@ export interface UpperBodyAdditiveContext {
   activeClipName?: string | null;
   /** Optional crossfade blend weights (clipName -> 0..1). */
   blendWeights?: ReadonlyMap<string, number>;
+  /** Restarts a one-shot additive clip when a repeated shot reuses the same clip name. */
+  clipRestartToken?: number;
   /** Left-hand support IK blend weight (0..1). */
   supportHandIKWeight?: number;
   /** When false, additive clip times freeze (HIT_KNOCKDOWN / GET_UP / LAND). */
@@ -49,6 +52,10 @@ export interface AnimatorUpdateInput {
   justJumped: boolean;
   justLanded: boolean;
   desiredHeadingRad: number;
+  /** Camera vertical aim pitch in radians (+ = looking UP, matches player.pitch). */
+  aimPitchRad?: number;
+  /** Downward impact velocity in units/sec captured right before touchdown. */
+  landingSpeedUnits?: number;
   lookTargetYawRad?: number;
   lookTargetPitchRad?: number;
   lookTargetInFront?: boolean;
@@ -58,6 +65,15 @@ export interface AnimatorUpdateInput {
   weaponAdditiveContext?: UpperBodyAdditiveContext;
   groundColliders?: readonly THREE.Object3D[];
   fallbackGroundY?: number;
+  /** Distance (m) from the local viewpoint, used for remote spring-bone LOD. */
+  lodDistanceMeters?: number;
+  /**
+   * WP 5.2: runs after the body pose + foot IK and BEFORE the spring-bone cloth solver. Used by TPV
+   * to mount the weapon and run the dual-hand IK on the real arms first, so the arm capsules the
+   * cloth collides against match the arms actually rendered (previously they used the pre-IK
+   * animation arm swing, a phantom pose that pumped the coat/hair every stride).
+   */
+  postPoseHook?: () => void;
 }
 
 export interface AnimatorDebugSnapshot {
@@ -89,6 +105,18 @@ export interface StressTestReport {
   avgStepMs: number;
 }
 
+/** Structural view of three.js r180 PropertyMixer (internal class, not in the public typings). */
+interface MixerPropertyBinding {
+  valueSize: number;
+  buffer: Float64Array;
+  binding: { setValue(buffer: Float64Array, offset: number): void };
+  apply(accuIndex: number): void;
+  __cs2ForcedWrite?: boolean;
+}
+interface MixerWithBindings {
+  _bindings?: MixerPropertyBinding[];
+}
+
 /**
  * Core runtime animation controller for a single SkeletonUtils-cloned character.
  *
@@ -114,13 +142,16 @@ export class CharacterAnimator {
   readonly procedural = new ProceduralLayer();
   readonly springs: SpringBoneSystem;
   readonly footIK = new FootIKSolver();
+  /** WP 4.1 soft ground contact shadow decal (child of root). */
+  readonly contactShadow: ContactShadow;
   readonly camera = new CameraCoupling();
 
   private readonly procBones: ProceduralBones;
   private readonly ikBones: FootIKBones;
   private readonly tempPelvisPos = new THREE.Vector3();
   private elapsedSec = 0;
-  private prevSpeedMps = 0;
+  private prevForwardMps = 0;
+  private prevLateralMps = 0;
   private crouchBlend = 0;
   private locoFadeWeight = 1;
   private locoFadeTarget = 1;
@@ -133,14 +164,17 @@ export class CharacterAnimator {
   private transitionLogLabel = '';
   public devTransitionLog = false; // DEV-only 6-frame transition logger
   private activeAdditiveHit: THREE.AnimationAction | null = null;
+  private lastAdditiveRestartToken = 0;
   private lastDeltaMs = 0;
   private lastUpdateCostMs = 0;
   private nanDetected = false;
   private devDebugTick = 0;
   public devLogIntervalFrames = 0; // 0 = off; set > 0 for DEV-ONLY periodic console log
+  private mixerBindingCount = 0;
 
   constructor(root: THREE.Object3D) {
     this.root = root;
+    this.contactShadow = new ContactShadow(this.root);
     this.mixer = new THREE.AnimationMixer(root);
 
     root.traverse((obj) => {
@@ -154,7 +188,14 @@ export class CharacterAnimator {
       pelvis: this.boneMap.get(KEY_BONES.pelvis),
       spine1: this.boneMap.get(KEY_BONES.spine1),
       spine2: this.boneMap.get(KEY_BONES.spine2),
+      neck: this.boneMap.get(KEY_BONES.neck),
       head: this.boneMap.get(KEY_BONES.head),
+      thighL: this.boneMap.get(KEY_BONES.thighL),
+      calfL: this.boneMap.get(KEY_BONES.calfL),
+      footL: this.boneMap.get(KEY_BONES.footL),
+      thighR: this.boneMap.get(KEY_BONES.thighR),
+      calfR: this.boneMap.get(KEY_BONES.calfR),
+      footR: this.boneMap.get(KEY_BONES.footR),
     };
 
     this.ikBones = {
@@ -169,6 +210,8 @@ export class CharacterAnimator {
       ballR: this.boneMap.get(KEY_BONES.ballR),
     };
 
+    this.procedural.bindBones(this.procBones);
+    this.footIK.bindBones(this.root, this.ikBones);
     this.springs = new SpringBoneSystem(this.boneMap);
 
     this.mixer.addEventListener('finished', (e) => {
@@ -352,6 +395,13 @@ export class CharacterAnimator {
       this.prevAdditiveActive.clear();
       return;
     }
+    if (ctx.clipRestartToken !== undefined && ctx.clipRestartToken !== this.lastAdditiveRestartToken) {
+      if (ctx.activeClipName) {
+        this.prevAdditiveActive.delete(ctx.activeClipName);
+        this.additiveClipTimes.set(ctx.activeClipName, 0);
+      }
+      this.lastAdditiveRestartToken = ctx.clipRestartToken;
+    }
     const characterFrozen =
       this.state === 'HIT_KNOCKDOWN' ||
       this.state === 'GET_UP' ||
@@ -473,6 +523,32 @@ export class CharacterAnimator {
     return 'idle';
   }
 
+  /**
+   * Three r180 PropertyMixer.apply() (node_modules/three/src/animation/PropertyMixer.js:198-244)
+   * only calls binding.setValue() when the freshly blended buffer differs from the previous one.
+   * Constant tracks (e.g. the fixed torso tracks of jump_apex/jump_fall) therefore stop refreshing
+   * the bone once the procedural / weapon-additive layers have modified it, and every frame's
+   * external delta compounds until a varying landing track snaps it back (airborne body spin).
+   * Wrap each quaternion/vector PropertyMixer ONCE so each mixer pass writes the blended base pose
+   * to the bone, so the external layers always start from this frame's clip pose. The wrapper is
+   * installed only when new actions create bindings; no allocation happens per frame.
+   */
+  private refreshMixerWriteBindings(): void {
+    const bindings = (this.mixer as unknown as MixerWithBindings)._bindings;
+    if (!bindings) return;
+    while (this.mixerBindingCount < bindings.length) {
+      const pm = bindings[this.mixerBindingCount++];
+      if (pm.__cs2ForcedWrite || (pm.valueSize !== 3 && pm.valueSize !== 4)) continue;
+      const stride = pm.valueSize;
+      const originalApply = pm.apply;
+      pm.apply = function forcePropertyWrite(this: MixerPropertyBinding, accuIndex: number): void {
+        originalApply.call(this, accuIndex);
+        this.binding.setValue(this.buffer, accuIndex * stride + stride);
+      };
+      pm.__cs2ForcedWrite = true;
+    }
+  }
+
   update(input: AnimatorUpdateInput): AnimatorDebugSnapshot {
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const delta = Math.max(0.0001, Math.min(input.rawDelta, MAX_ANIM_DELTA));
@@ -481,8 +557,6 @@ export class CharacterAnimator {
 
     const targetSpeedUnits = Math.hypot(input.velXUnits, input.velZUnits);
     const targetSpeedMps = targetSpeedUnits / METERS_TO_UNITS;
-    const fwdAccelMps2 = (targetSpeedMps - this.prevSpeedMps) / delta;
-    this.prevSpeedMps = targetSpeedMps;
 
     // Phase 4B: advance hit reactions & hit-stop timeScale
     const hitTick = this.hitReactions.update(delta);
@@ -496,6 +570,10 @@ export class CharacterAnimator {
     const cosY = Math.cos(input.desiredHeadingRad);
     const targetForwardMps = (-input.velXUnits * sinY - input.velZUnits * cosY) / METERS_TO_UNITS;
     const targetLateralMps = (input.velXUnits * cosY - input.velZUnits * sinY) / METERS_TO_UNITS;
+    const fwdAccelMps2 = Math.max(-25, Math.min(25, (targetForwardMps - this.prevForwardMps) / delta));
+    const latAccelMps2 = Math.max(-25, Math.min(25, (targetLateralMps - this.prevLateralMps) / delta));
+    this.prevForwardMps = targetForwardMps;
+    this.prevLateralMps = targetLateralMps;
 
     // Advance 2D locomotion blend space speed, phase & timeScales
     const idleA = this.actions.get('idle');
@@ -607,7 +685,11 @@ export class CharacterAnimator {
       if (crouchIdleA) crouchIdleA.setEffectiveWeight(effCrouch * (1 - cwFactor) * this.locoFadeWeight);
       if (crouchWalkA) {
         crouchWalkA.setEffectiveWeight(effCrouch * cwFactor * this.locoFadeWeight);
-        crouchWalkA.setEffectiveTimeScale(Math.max(0.5, Math.min(1.8, weights.smoothedSpeedMps / 2.2 || 1)));
+        const crouchAbsTs = Math.max(0.5, Math.min(1.8, weights.smoothedSpeedMps / 2.2 || 1));
+        const crouchReverse =
+          weights.smoothedForwardMps < -0.08 &&
+          Math.abs(weights.smoothedForwardMps) >= Math.abs(weights.smoothedLateralMps) * 0.5;
+        crouchWalkA.setEffectiveTimeScale(crouchReverse ? -crouchAbsTs : crouchAbsTs);
       }
     } else {
       if (crouchIdleA) crouchIdleA.setEffectiveWeight(0);
@@ -664,15 +746,28 @@ export class CharacterAnimator {
     }
 
     // Advance AnimationMixer once (after all weights are finalized)
+    this.refreshMixerWriteBindings();
     this.mixer.update(delta);
 
-    // Phase 5: non-accumulating procedural layer
+    // Phase 5: non-accumulating procedural layer (rest-basis model space)
+    this.contactShadow.update(this.root, input.groundColliders ?? [], input.fallbackGroundY ?? 0, {
+      airborne: input.airborne,
+      crouch: Boolean(input.crouching),
+      skipRaycast: (input.lodDistanceMeters ?? 0) > 40 || this.state === 'HIT_KNOCKDOWN' || this.state === 'GET_UP',
+    });
+    const isNonStandingState = this.state === 'HIT_KNOCKDOWN' || this.state === 'GET_UP';
     this.procedural.apply(this.procBones, {
       timeSec: this.elapsedSec,
       delta,
       planarSpeedMps: weights.smoothedSpeedMps,
       forwardAccelMps2: fwdAccelMps2,
+      localForwardMps: weights.smoothedForwardMps,
+      localLateralMps: weights.smoothedLateralMps,
+      lateralAccelMps2: latAccelMps2,
       desiredHeadingRad: input.desiredHeadingRad,
+      aimPitchRad: input.aimPitchRad ?? 0,
+      suppressAim: isNonStandingState,
+      landingSpeedUnits: input.landingSpeedUnits ?? 0,
       lookTargetYawRad: input.lookTargetYawRad ?? 0,
       lookTargetPitchRad: input.lookTargetPitchRad ?? 0,
       lookTargetInFront: input.lookTargetInFront ?? true,
@@ -689,30 +784,43 @@ export class CharacterAnimator {
       input.weaponAdditiveContext ?? { aiming: Boolean(input.aiming) },
     );
 
-    // Phase 6: 36 primary spring drivers (358 secondary inherit/interpolate)
-    // Pass character-local velocity (+lateral = right, +forward = facing dir) so cloth lags opposite travel
-    const localLateralUnits = targetLateralMps * METERS_TO_UNITS;
-    const localForwardUnits = targetForwardMps * METERS_TO_UNITS;
-    this.springs.update(delta, localLateralUnits, localForwardUnits, this.elapsedSec);
-
-    // Phase 7: two-bone foot IK grounding (suppressed for non-standing poses)
     const groundY = input.fallbackGroundY ?? 0;
+    // Phase 6: two-bone foot IK grounding (suppressed for non-standing poses).
+    // WP 5.0: runs BEFORE the spring-bone solver so the thigh/calf capsules used by cloth
+    // collision are built from the final (post-IK) leg pose of this frame, not the previous one.
     const pelvisWorldY = this.ikBones.pelvis
       ? this.ikBones.pelvis.getWorldPosition(this.tempPelvisPos).y
       : groundY + 1.0488 * METERS_TO_UNITS;
     const restPelvisHeightUnits = 1.0488 * METERS_TO_UNITS;
-    const isNonStandingState = this.state === 'HIT_KNOCKDOWN' || this.state === 'GET_UP';
     const isPelvisBelowHalf = pelvisWorldY - groundY < restPelvisHeightUnits * 0.5;
-    const ikTel =
-      isNonStandingState || isPelvisBelowHalf
-        ? { leftGroundDist: 0, rightGroundDist: 0 }
-        : this.footIK.update(
-            delta,
-            this.ikBones,
-            input.groundColliders ?? [],
-            groundY,
-            input.airborne,
-          );
+    if (isNonStandingState || isPelvisBelowHalf) this.footIK.suspend(delta);
+    const ikTel = this.footIK.update(
+      delta,
+      this.ikBones,
+      input.groundColliders ?? [],
+      groundY,
+      input.airborne || isNonStandingState || isPelvisBelowHalf,
+    );
+
+    // WP 5.2: optional post-pose (weapon mount / arm IK) before the cloth solver reads the capsules.
+    if (input.postPoseHook) {
+      // No full updateMatrixWorld here: weaponMount / supportHandIK already refresh the bones they
+      // read via targeted updateWorldMatrix(true, ...), and the solver's ANCHOR_ORDER refresh below
+      // (root..pelvis..spine..clavicle..hand, topological) rebuilds the IK'd arm matrices for the
+      // capsules. A full skeleton update here doubled matrix work per frame (stress budget).
+      input.postPoseHook();
+    }
+
+    // Phase 7: 36 primary spring drivers (358 secondary inherit/interpolate), after all body layers.
+    // Pass character-local velocity (+lateral = right, +forward = facing dir) so cloth lags opposite travel
+    const localLateralUnits = targetLateralMps * METERS_TO_UNITS;
+    const localForwardUnits = targetForwardMps * METERS_TO_UNITS;
+    this.springs.update(delta, localLateralUnits, localForwardUnits, this.elapsedSec, {
+      headingRad: input.desiredHeadingRad,
+      groundY,
+      crouching: Boolean(input.crouching),
+      lodDistanceMeters: input.lodDistanceMeters ?? 0,
+    });
 
     // Check root quaternion for NaN safety
     if (!Number.isFinite(this.root.position.x) || !Number.isFinite(this.root.position.y) || !Number.isFinite(this.root.rotation.y)) {

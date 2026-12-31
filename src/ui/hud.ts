@@ -108,6 +108,9 @@ export class TrainingUI {
   private snapTimer = 0;
   private wasAccurate = false;
   private lastSparkKey = '';
+  private tpReticle: HTMLDivElement | null = null;
+  private tpReticleVisible = false;
+  private tpReticleLast = '';
   private lastAliveKey = '';
   private lastElevTier = '';
   private crosshairCfg: CrosshairConfig = loadCrosshair();
@@ -368,6 +371,43 @@ export class TrainingUI {
     const crosshair = element('crosshair');
     crosshair.classList.toggle('scoped', amount > 0.5);
     crosshair.style.setProperty('--scope-blur', `${blurPx.toFixed(2)}px`);
+  }
+
+  /**
+   * WP 4.2 TPV projected reticle: a ring at the screen position of the third-person
+   * weapon's muzzle ray (where the gun is actually pointing). Hidden in FPV.
+   */
+  setProjectedReticle(x: number, y: number, visible: boolean, alpha = 0.9): void {
+    if (!visible) {
+      if (this.tpReticleVisible && this.tpReticle) this.tpReticle.style.display = 'none';
+      this.tpReticleVisible = false;
+      return;
+    }
+    if (!this.tpReticle) {
+      const el = document.createElement('div');
+      el.id = 'tp-reticle';
+      el.setAttribute('aria-hidden', 'true');
+      el.style.cssText =
+        'position:fixed;left:0;top:0;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;' +
+        'border:1.5px solid rgba(124,252,164,0.95);box-shadow:0 0 5px rgba(0,0,0,0.85),inset 0 0 4px rgba(0,0,0,0.6);' +
+        'pointer-events:none;z-index:40;display:none;will-change:transform,opacity;';
+      const dot = document.createElement('div');
+      dot.style.cssText =
+        'position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;border-radius:50%;background:rgba(124,252,164,0.95);';
+      el.appendChild(dot);
+      document.body.appendChild(el);
+      this.tpReticle = el;
+    }
+    if (!this.tpReticleVisible) {
+      this.tpReticle.style.display = 'block';
+      this.tpReticleVisible = true;
+      this.tpReticleLast = '';
+    }
+    const key = `${x.toFixed(1)},${y.toFixed(1)},${alpha.toFixed(2)}`;
+    if (key === this.tpReticleLast) return;
+    this.tpReticleLast = key;
+    this.tpReticle.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
+    this.tpReticle.style.opacity = alpha.toFixed(2);
   }
 
   showShot(result: { damage: number; killed: boolean; part: HitboxName; qi?: boolean }): void {

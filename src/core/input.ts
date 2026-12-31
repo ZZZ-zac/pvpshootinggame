@@ -45,6 +45,14 @@ export class InputManager {
     return this.locked;
   }
 
+  /** Dev-only (?nolock): accept keys without Pointer Lock for in-app-browser QA. */
+  private readonly freeKeys: boolean =
+    import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).has('nolock');
+
+  private get inputActive(): boolean {
+    return this.locked || this.freeKeys;
+  }
+
   setKeybinds(keybinds: Keybinds): void {
     this.keybinds = { ...keybinds };
   }
@@ -107,7 +115,7 @@ export class InputManager {
       this.queue.push({ type: 'panel', time: event.timeStamp });
       return;
     }
-    if (!this.locked) return;
+    if (!this.inputActive) return;
     const kb = this.keybinds;
     this.queue.push({ type: 'key', time: event.timeStamp, code: event.code, down: true });
     if (event.code === 'Space' || event.code === kb.jump) event.preventDefault();
@@ -124,7 +132,7 @@ export class InputManager {
   };
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
-    if (!this.locked || this.rebinding) return;
+    if (!this.inputActive || this.rebinding) return;
     this.queue.push({ type: 'key', time: event.timeStamp, code: event.code, down: false });
     if (this.keybinds.charge && event.code === this.keybinds.charge) {
       this.queue.push({ type: 'chargeUp', time: event.timeStamp });
@@ -132,18 +140,18 @@ export class InputManager {
   };
 
   private readonly onMouseDown = (event: MouseEvent): void => {
-    if (!this.locked) return;
+    if (!this.inputActive) return;
     if (event.button === 0) this.queue.push({ type: 'fireDown', time: event.timeStamp });
     if (event.button === 2) this.queue.push({ type: 'scope', time: event.timeStamp });
   };
 
   private readonly onMouseUp = (event: MouseEvent): void => {
-    if (!this.locked) return;
+    if (!this.inputActive) return;
     if (event.button === 0) this.queue.push({ type: 'fireUp', time: event.timeStamp });
   };
 
   private readonly onMouseMove = (event: MouseEvent): void => {
-    if (!this.locked) return;
+    if (!this.inputActive) return;
     const mouseEvent = event as CoalescedMouseEvent;
     const samples = typeof mouseEvent.getCoalescedEvents === 'function' ? mouseEvent.getCoalescedEvents() : [];
     if (samples.length === 0) {

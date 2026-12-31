@@ -19,7 +19,7 @@ import { InputManager, type InputEvent } from './core/input';
 import { loadKeybinds, saveKeybinds, type Keybinds } from './core/keybinds';
 import { Player } from './player/player';
 import { Weapon } from './player/weapon';
-import { applyViewmodelWeaponPose, buildGunModel, type GunModel } from './player/viewmodel';
+import { applyViewmodelWeaponPose, buildGunModel, type GunModel, type ViewmodelAdditivePose } from './player/viewmodel';
 import { createArena } from './world/arena';
 import { TargetSpawner } from './targets/spawner';
 import { computeSpreadDegrees, isShotAccurate, traceShot } from './combat/hitscan';
@@ -29,10 +29,11 @@ import { FixedObjectPool, POOL_SIZES } from './effects/pools';
 import { TrainingAudio } from './audio/sounds';
 import { PvPNetwork, getTeamSpawn } from './net/pvp';
 import { applyToonToObject } from './render/toon';
-import { ensureCheyanneLoaded, instantiateCheyanne, onCheyanneReady, STEP_UNITS, type CheyanneInstance } from './models/cheyanne';
+import { ensureCheyanneLoaded, instantiateCheyanne, onCheyanneReady, type CheyanneInstance } from './models/cheyanne';
 import { AnimationDevPanel } from './animation/devPanel';
-import { WeaponAnimator, type WeaponAnimId } from './animation/WeaponAnimator';
+import { WeaponAnimator, type WeaponAnimId, type WeaponAnimatorOutput } from './animation/WeaponAnimator';
 import { SupportHandIKSolver } from './animation/supportHandIK';
+import { applyWeaponDualHandIK, WeaponMountSolver } from './animation/weaponMount';
 import { METERS_TO_UNITS } from './animation/clipContract';
 
 const app = document.getElementById('app')!;
@@ -98,20 +99,84 @@ const _tpvDir = new THREE.Vector3();
 
 // Third-Person View (TPV) mode state — FPV remains default & untouched
 let thirdPerson = false;
+/** Dev-only QA camera zoom (?tpzoom=0.45); always 1 in production builds. */
+const TPV_QA_ZOOM = import.meta.env.DEV ? Number(new URLSearchParams(location.search).get('tpzoom')) || 1 : 1;
+const TPV_QA_PITCH = import.meta.env.DEV ? (Number(new URLSearchParams(location.search).get('tppitch')) || 0) * (Math.PI / 180) : 0;
+/**
+ * Dev-only QA frame capture (?capsheet=N): press F8 to record the next N rendered frames (as they
+ * hit the WebGL canvas, after presentation) into one labelled contact-sheet overlay, F8 again to
+ * clear. Used to inspect frame-to-frame cloth flicker and body judder in the third-person view.
+ */
+const QA_CAPSHEET = import.meta.env.DEV ? Math.min(48, Number(new URLSearchParams(location.search).get('capsheet')) || 0) : 0;
+/** ?capsheet=N&capafter=MS: auto-capture N frames once MS have elapsed since page load AND the player moves. */
+const QA_CAP_AFTER = import.meta.env.DEV ? Number(new URLSearchParams(location.search).get('capafter')) || 0 : 0;
+/** ?capcrop=cx,cy,w,h (fractions of the canvas) crops each captured frame around the character. */
+const qaCropRaw = (new URLSearchParams(location.search).get('capcrop') ?? '').split(',').map(Number);
+const qaCrop = qaCropRaw.length === 4 && qaCropRaw.every(Number.isFinite) && qaCropRaw[2] > 0 && qaCropRaw[3] > 0
+  ? { cx: qaCropRaw[0], cy: qaCropRaw[1], w: qaCropRaw[2], h: qaCropRaw[3] }
+  : null;
+const qaCap = {
+  armed: false,
+  index: 0,
+  sheet: null as HTMLCanvasElement | null,
+  img: null as HTMLImageElement | null,
+  tileW: 560,
+  tileH: 350,
+  cols: 3,
+};
+if (qaCrop) {
+  qaCap.cols = 3;
+  qaCap.tileW = Math.round(960 / qaCap.cols);
+  qaCap.tileH = Math.round(qaCap.tileW * (qaCrop.h * renderer.domElement.clientHeight) / (qaCrop.w * renderer.domElement.clientWidth));
+}
+const qaCaptureFrame = (): void => {
+  if (!qaCap.armed) return;
+  const src = renderer.domElement;
+  if (!qaCap.sheet) {
+    const rows = Math.ceil(QA_CAPSHEET / qaCap.cols);
+    qaCap.sheet = document.createElement('canvas');
+    qaCap.sheet.width = qaCap.cols * qaCap.tileW;
+    qaCap.sheet.height = rows * qaCap.tileH;
+    qaCap.sheet.style.background = '#000';
+  }
+  const ctx = qaCap.sheet.getContext('2d');
+  if (!ctx) return;
+  const c = qaCap.index % qaCap.cols;
+  const r = Math.floor(qaCap.index / qaCap.cols);
+  if (qaCrop) {
+    const sw = qaCrop.w * src.width;
+    const sh = qaCrop.h * src.height;
+    ctx.drawImage(src, qaCrop.cx * src.width - sw / 2, qaCrop.cy * src.height - sh / 2, sw, sh, c * qaCap.tileW, r * qaCap.tileH, qaCap.tileW, qaCap.tileH);
+  } else {
+    ctx.drawImage(src, c * qaCap.tileW, r * qaCap.tileH, qaCap.tileW, qaCap.tileH);
+  }
+  ctx.fillStyle = '#ff0';
+  ctx.font = 'bold 22px monospace';
+  ctx.fillText(`#${qaCap.index} ${performance.now().toFixed(0)}ms`, c * qaCap.tileW + 8, r * qaCap.tileH + 28);
+  qaCap.index++;
+  if (qaCap.index >= QA_CAPSHEET) {
+    qaCap.armed = false;
+    qaCap.img?.remove();
+    qaCap.img = document.createElement('img');
+    qaCap.img.src = qaCap.sheet.toDataURL('image/jpeg', 0.9);
+    qaCap.img.style.cssText =
+      'position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;background:#000;z-index:2147483647';
+    document.body.appendChild(qaCap.img);
+  }
+};
 let localCheyanne: CheyanneInstance | null = null;
 let localAnimDevPanel: AnimationDevPanel | null = null;
 const toWeaponAnimId = (id: WeaponId): WeaponAnimId =>
   id === 'awp' ? 'sniper' : 'rifle';
 const weaponAnimator = new WeaponAnimator();
 const supportHandIK = new SupportHandIKSolver();
+const localWeaponMount = new WeaponMountSolver();
+const botWeaponMount = new WeaponMountSolver();
 weaponAnimator.equip(toWeaponAnimId('awp'));
 let waFirePressed = false;
 let waReloadPressed = false;
 let waPrevYaw = 0;
 let waPrevPitch = 0;
-const _waHandRPos = new THREE.Vector3();
-const _waSupportTarget = new THREE.Vector3();
-const _waRightGripTarget = new THREE.Vector3();
 const _tpvMuzzlePos = new THREE.Vector3();
 const TP_MUZZLE_OFFSETS: Record<WeaponId, readonly [number, number, number]> = {
   awp: [0, 2.1, -53.6],
@@ -128,20 +193,79 @@ testBotWeaponAnim.equip('rifle');
 let testBotFireTimer = 0;
 const TEST_BOT_POS = new THREE.Vector3(0, 0, -260);
 const TEST_BOT_FIRE_INTERVAL = 1.0;
-const _botHandRPos = new THREE.Vector3();
-const _botSupportTarget = new THREE.Vector3();
-const _botRightGripTarget = new THREE.Vector3();
 const _botMuzzlePos = new THREE.Vector3();
 const _botEndPos = new THREE.Vector3();
-let localMovePhase = 0;
-let localSmoothCrouch = 0;
-let localSmoothSpeed = 0;
-let localSmoothFwd = 0;
-let localSmoothStrafe = 0;
-let localSmoothVy = 0;
+const _botConverge = new THREE.Vector3();
+// WP 4.2: TPV aim convergence — the TP muzzle slerps onto the camera aim ray at this
+// smoothed distance (adapted from the last shot's hit distance). traceShot() untouched.
+const _tpvCamDir = new THREE.Vector3();
+const _tpvConverge = new THREE.Vector3();
+const _tpReticleMuzzle = new THREE.Vector3();
+const _tpReticleDir = new THREE.Vector3();
+const _tpReticleQ = new THREE.Quaternion();
+const _tpReticleP = new THREE.Vector3();
+let tpConvergeDist = 3000;
+let tpConvergeTarget = 3000;
+// WP 5.2: TPV weapon mount + dual-hand IK are executed inside CharacterAnimator.update() via
+// postPoseHook, AFTER the body pose + foot IK but BEFORE the spring-bone cloth solver, so the arm
+// capsules the cloth collides against match the arms actually rendered (previously the cloth saw
+// the raw animation arm swing, which pumped the coat/hair every stride in TPV).
+let _tpvFrameDt = 0;
+let _tpvWaOutput: WeaponAnimatorOutput | null = null;
+const tpvWeaponPoseBeforeCloth = (): void => {
+  const waOutput = _tpvWaOutput;
+  if (!localCheyanne || !waOutput) return;
+  // 1) Phase 3 (WP 3.2): decoupled right-shoulder mount. Seated from the animated shoulder + bind
+  // hand-shoulder gap + pocket, oriented by the player's aim with TP recoil kick and FP sway.
+  const tpHandR = localCheyanne.bones.handR;
+  const tpRifle = localCheyanne.rifle;
+  // WP 4.2: converge distance eases toward the last shot's hit distance; the converge point sits on
+  // the camera aim ray so the muzzle points where traceShot() actually aims.
+  tpConvergeDist += (tpConvergeTarget - tpConvergeDist) * Math.min(1, _tpvFrameDt * 6);
+  player.camera.getWorldDirection(_tpvCamDir);
+  _tpvConverge.copy(player.camera.position).addScaledVector(_tpvCamDir, tpConvergeDist);
+  if (tpRifle && tpRifle.visible) {
+    localWeaponMount.update(
+      localCheyanne.root,
+      {
+        clavicleR: localCheyanne.bones.clavicleR,
+        upperarmR: localCheyanne.bones.upperarmR,
+        handR: tpHandR,
+      },
+      tpRifle,
+      {
+        weaponId: weapon.def.id,
+        yawRad: player.yaw,
+        pitchRad: player.pitch,
+        recoil: waOutput.recoilOffset,
+        sway: waOutput.sway,
+        delta: _tpvFrameDt,
+        weight: waOutput.supportHandIKWeight,
+        converge: { point: _tpvConverge, weight: waOutput.supportHandIKWeight },
+      },
+    );
+  }
+  // 2) Dual-hand IK: right hand -> pistol grip, left hand -> reach-clamped forend
+  if (waOutput.weaponId && waOutput.supportHandIKWeight > 0.001 && tpRifle && tpRifle.visible) {
+    applyWeaponDualHandIK(
+      supportHandIK,
+      {
+        upperarmR: localCheyanne.bones.upperarmR,
+        lowerarmR: localCheyanne.bones.lowerarmR,
+        handR: tpHandR,
+        upperarmL: localCheyanne.bones.upperarmL,
+        lowerarmL: localCheyanne.bones.lowerarmL,
+        handL: localCheyanne.bones.handL,
+      },
+      tpRifle,
+      weapon.def.id,
+      waOutput.supportHandIKWeight,
+    );
+  }
+};
+let tpReticleShown = false;
 let localWasAirborne = false;
-let localLandDip = 0;
-let localPrevYaw = 0;
+let localPrevAirVelY = 0;
 const TPV_DIST = 118;
 const TPV_RIGHT = 18;
 const TPV_UP = 10;
@@ -481,6 +605,7 @@ const pvp = new PvPNetwork(scene, {
   },
   onPeerLeft: (name) => ui.toast(`${name} 已離開房間`),
 });
+pvp.setGroundColliders(coverMeshes);
 
 input.onError = (message) => ui.showLockError(message);
 
@@ -538,14 +663,10 @@ const GUN_INSPECT_DURATIONS: Partial<Record<WeaponId, number>> = {
   m4a4: 2600,
   deagle: 2600,
 };
-let vmSwayYaw = 0;
-let vmSwayPitch = 0;
 let vmStrafeTilt = 0;
-let vmLandOffset = 0;
-let vmLandVel = 0;
-let vmPrevYaw = 0;
-let vmPrevPitch = 0;
 let vmWasGrounded = true;
+/** WP 4.2: legacy hip-fire authored offsets, consumed by applyViewmodelWeaponPose(). */
+const vmLegacyAdd: ViewmodelAdditivePose = { pos: [0, 0, 0], rot: [0, 0, 0] };
 
 
 const switchWeapon = (id: WeaponId): void => {
@@ -663,6 +784,12 @@ const fire = (): void => {
   );
   // Advance spray index & apply camera kick for the shot just fired
   player.addRecoil(scopedShot, weapon.def.recoil, weapon.def.bolt);
+
+  // WP 4.2: retarget the TP muzzle convergence distance to the shot's hit distance
+  // (read-only use of result.point; traceShot() itself is untouched).
+  if (thirdPerson) {
+    tpConvergeTarget = Math.max(350, Math.min(6000, result.point.distanceTo(origin)));
+  }
 
   // Compute visual tracer origin without altering traceShot() ballistics/trajectory:
   // - TPV: start from the actual 3D TP rifle muzzle tip in world space
@@ -993,10 +1120,7 @@ const render = (alpha: number): void => {
   const activeBolt = isBolt && weapon.phase === 'BOLT' ? boltCycle(weapon.progress) : { lift: 0, pull: 0 };
   const boltGunRoll = activeBolt.lift * 0.16 + activeBolt.pull * 0.08;
   const boltGunKickZ = activeBolt.pull * 2.4;
-
-  // Subtle firing recoil feel (snappier on rifles/Deagle, softer roll on suppressed M4A1-S)
-  const kickBackZ = isBolt ? Math.max(boltGunKickZ, weapon.fireKick * 6.5) : shotKick * (gunModel.suppressed ? 3.0 : 4.2);
-  const kickRiseX = isBolt ? weapon.fireKick * 0.12 : shotKick * (gunModel.suppressed ? 0.05 : 0.09);
+  // (firing recoil kick is owned by the shared WeaponAnimator recoilOffset)
 
   const isMetalFloor = currentBay === 'pvp' && player.position.y >= 136;
   if (player.grounded && player.horizontalSpeed > 20) {
@@ -1193,17 +1317,8 @@ const render = (alpha: number): void => {
     }
   }
 
-  // Shared spring-damped viewmodel feel (look-lag inertia, strafe lean, jump/land bounce)
-  const dYawRaw = player.yaw - vmPrevYaw;
-  const dPitchRaw = player.pitch - vmPrevPitch;
-  vmPrevYaw = player.yaw;
-  vmPrevPitch = player.pitch;
-  const dYaw = Math.max(-0.25, Math.min(0.25, Math.atan2(Math.sin(dYawRaw), Math.cos(dYawRaw))));
-  const dPitch = Math.max(-0.2, Math.min(0.2, dPitchRaw));
-  const swaySmooth = Math.min(1, frameDt * 12);
-  vmSwayYaw += (Math.max(-0.14, Math.min(0.14, -dYaw * 2.2)) - vmSwayYaw) * swaySmooth;
-  vmSwayPitch += (Math.max(-0.10, Math.min(0.10, -dPitch * 2.0)) - vmSwayPitch) * swaySmooth;
-
+  // WP 4.2: look-lag inertia, breath and landing dip are owned by the shared
+  // WeaponAnimator sway (applyViewmodelWeaponPose). Only the strafe lean stays here.
   const rightX = Math.cos(player.yaw);
   const rightZ = -Math.sin(player.yaw);
   const strafeSpeed = player.velocity.x * rightX + player.velocity.z * rightZ;
@@ -1211,7 +1326,6 @@ const render = (alpha: number): void => {
   vmStrafeTilt += (targetStrafeTilt - vmStrafeTilt) * Math.min(1, frameDt * 10);
 
   if (player.grounded && !vmWasGrounded) {
-    vmLandVel -= 14; // crisp landing dip impulse
     const impactSpeed = Math.max(0, -prevVelY);
     if (active && impactSpeed > 120) {
       audio.land(isMetalFloor, Math.min(1.3, Math.max(0.28, impactSpeed / 420)));
@@ -1220,8 +1334,6 @@ const render = (alpha: number): void => {
   }
   vmWasGrounded = player.grounded;
   prevVelY = player.velocity.y;
-  vmLandVel += (-vmLandOffset * 130 - vmLandVel * 14) * frameDt;
-  vmLandOffset += vmLandVel * frameDt;
 
     let inspX = 0;
     let inspY = 0;
@@ -1490,14 +1602,17 @@ const render = (alpha: number): void => {
       }
     }
 
-    gunModel.group.position.set(
-      20 + bobX + reloadPosX + inspX + vmSwayYaw * 10,
-      -19 - deployDrop - bobY + reloadPosY + inspY + vmSwayPitch * 8 + vmLandOffset * 0.5,
-      -32 + kickBackZ + reloadPosZ + inspZ,
-    );
-    gunModel.group.rotation.x = kickRiseX - deployDrop * 0.032 + player.punchPitch * 0.38 + reloadRotX + inspRotX;
-    gunModel.group.rotation.y = -0.04 + player.punchYaw * 0.32 + reloadRotY + inspRotY;
-    gunModel.group.rotation.z = boltGunRoll + reloadRotZ + inspRotZ + vmStrafeTilt * 0.5;
+  // WP 4.2 single-owner FP viewmodel: the group transform is written ONLY by
+  // applyViewmodelWeaponPose() (shared WeaponAnimator). The authored hip-fire
+  // bob / reload / inspect / bolt-roll / strafe offsets below are handed to it as
+  // an additive pose instead of being written and immediately overwritten.
+  // Recoil kick is owned by the WeaponAnimator (recoilOffset); it is not added here.
+  vmLegacyAdd.pos[0] = bobX + reloadPosX + inspX;
+  vmLegacyAdd.pos[1] = -deployDrop - bobY + reloadPosY + inspY;
+  vmLegacyAdd.pos[2] = boltGunKickZ + reloadPosZ + inspZ;
+  vmLegacyAdd.rot[0] = -deployDrop * 0.032 + reloadRotX + inspRotX;
+  vmLegacyAdd.rot[1] = reloadRotY + inspRotY;
+  vmLegacyAdd.rot[2] = boltGunRoll + reloadRotZ + inspRotZ + vmStrafeTilt * 0.5;
 
   if (gunModel.leftHand) {
     if (handVisible) {
@@ -1559,6 +1674,7 @@ const render = (alpha: number): void => {
 
   if (!inHitstop) {
     updateEffects(now, frameDt);
+    pvp.setLodOrigin(player.position.x, player.position.y, player.position.z);
     pvp.update(frameDt, now);
   }
   pvp.sendState({
@@ -1641,6 +1757,8 @@ const render = (alpha: number): void => {
       localCheyanne?.animator?.play(clipName, { fadeSec, loop: false, clampWhenFinished: true });
     },
   });
+  _tpvWaOutput = waOutput;
+  _tpvFrameDt = frameDt;
   waFirePressed = false;
   waReloadPressed = false;
 
@@ -1651,74 +1769,34 @@ const render = (alpha: number): void => {
 
   // Keep FP viewmodel synchronized with shared WeaponAnimator output
   if (!thirdPerson && !scoped) {
-    applyViewmodelWeaponPose(gunModel, waOutput);
+    applyViewmodelWeaponPose(gunModel, waOutput, vmLegacyAdd);
   }
 
   // Third-person character animation & wall-safe over-shoulder camera (zero cost & untouched when in FPV)
   if (thirdPerson && !scoped) {
     if (localCheyanne) {
-      const eyeOffset = player.crouching ? 46 : 64;
-      const bodyX = player.position.x;
-      const bodyY = player.position.y - eyeOffset;
-      const bodyZ = player.position.z;
+      // Use exact lerped player.eyeHeight so bodyY equals true physical feet with zero crouch-toggle pop
+      // WP 5.2: place the TPV body at the SAME interpolated transform the camera renders with
+      // (player.renderPosition/renderYaw from syncCamera(alpha)); using the raw 64 Hz tick position
+      // made the body judder against the smoothly-interpolated camera at render rate.
+      const bodyX = player.renderPosition.x;
+      const bodyY = player.renderPosition.y - player.eyeHeight;
+      const bodyZ = player.renderPosition.z;
       localCheyanne.root.visible = true;
       localCheyanne.root.position.set(bodyX, bodyY, bodyZ);
-      localCheyanne.root.rotation.y = player.yaw;
+      localCheyanne.root.rotation.y = player.renderYaw;
 
-      const sinY = Math.sin(player.yaw);
-      const cosY = Math.cos(player.yaw);
-      const instFwd = -player.velocity.x * sinY - player.velocity.z * cosY;
-      const instStrafe = player.velocity.x * cosY - player.velocity.z * sinY;
       const instSpeed = Math.hypot(player.velocity.x, player.velocity.z);
-      const sm = Math.min(1, frameDt * 12);
-      localSmoothSpeed += (instSpeed - localSmoothSpeed) * sm;
-      localSmoothFwd += (instFwd - localSmoothFwd) * sm;
-      localSmoothStrafe += (instStrafe - localSmoothStrafe) * sm;
-      localSmoothVy += (player.velocity.y - localSmoothVy) * Math.min(1, frameDt * 14);
-      localSmoothCrouch += ((player.crouching ? 1 : 0) - localSmoothCrouch) * Math.min(1, frameDt * 14);
-
       const airborne = !player.grounded;
-      // Shared edge flags derived from localWasAirborne (drives both legacy localLandDip and CharacterAnimator)
       const justJumped = !localWasAirborne && airborne;
       const justLanded = localWasAirborne && !airborne;
-      if (justLanded) localLandDip = Math.min(1, Math.max(localLandDip, 0.85));
-      localWasAirborne = airborne;
-      localLandDip = Math.max(0, localLandDip - frameDt * 3.8);
-
-      let dyaw = player.yaw - localPrevYaw;
-      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
-      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-      localPrevYaw = player.yaw;
-      const turnRate = frameDt > 0.0005 ? dyaw / frameDt : 0;
-
-      const moveFactor = Math.min(1, localSmoothSpeed / 220);
-      const fwdFactor = Math.max(-1, Math.min(1, localSmoothFwd / 220));
-      const strafeFactor = Math.max(-1, Math.min(1, localSmoothStrafe / 220));
-      if (instSpeed > 8 && !airborne) {
-        localMovePhase += ((instSpeed * frameDt) / STEP_UNITS) * Math.PI;
+      const landingSpeedUnits = justLanded ? Math.abs(localPrevAirVelY) : 0;
+      if (airborne) {
+        localPrevAirVelY = Math.min(localPrevAirVelY, player.velocity.y);
+      } else {
+        localPrevAirVelY = 0;
       }
-
-      localCheyanne.updatePose({
-        time: now,
-        dt: frameDt,
-        moveFactor,
-        fwdFactor,
-        strafeFactor,
-        stride: Math.sin(localMovePhase),
-        movePhase: localMovePhase,
-        airborne,
-        vy: localSmoothVy,
-        turnRate,
-        landDip: localLandDip,
-        hitFlinch: 0,
-        aimPitch: player.pitch,
-        crouch: localSmoothCrouch,
-        holdingGun: true,
-        weaponId: weapon.def.id,
-        fireKick: weapon.fireKick,
-        reloadProgress: weapon.phase === 'RELOAD' ? weapon.reloadProgress : 0,
-        phaseOffset: 0,
-      });
+      localWasAirborne = airborne;
 
       if (localCheyanne.animator) {
         weaponAnimator.applyScabbardVisibility(localCheyanne.animator.root);
@@ -1732,11 +1810,14 @@ const render = (alpha: number): void => {
           justJumped,
           justLanded,
           desiredHeadingRad: player.yaw,
+          aimPitchRad: player.pitch,
+          landingSpeedUnits,
           aiming: waOutput.aiming,
           weaponAdditiveContext: {
             aiming: waOutput.aiming,
             activeClipName: waOutput.activeClipName,
             blendWeights: waOutput.blendWeights,
+            clipRestartToken: waOutput.clipRestartToken,
             supportHandIKWeight: waOutput.supportHandIKWeight,
             advanceTime:
               waOutput.advanceTime &&
@@ -1744,62 +1825,26 @@ const render = (alpha: number): void => {
               localCheyanne.animator.state !== 'GET_UP' &&
               localCheyanne.animator.state !== 'LAND',
           },
+          groundColliders: coverMeshes,
           fallbackGroundY: bodyY,
+          postPoseHook: tpvWeaponPoseBeforeCloth,
         });
-        // 1) Seat TP weapon grip directly on POST-ANIMATION hand_r palm (so right hand holds pistol grip/trigger)
-        const tpHandR = localCheyanne.bones.handR;
-        const tpRifle = localCheyanne.rifle;
-        if (tpHandR && tpRifle && tpRifle.visible) {
-          tpHandR.updateWorldMatrix(true, false);
-          tpHandR.getWorldPosition(_waHandRPos);
-          localCheyanne.root.worldToLocal(_waHandRPos);
-          const wid = weapon.def.id;
-          // Seat buttstock into right shoulder pocket (+X right in root local space, slightly higher than chest)
-          const gripOffsetX = wid === 'deagle' ? 0.0 : wid === 'awp' ? 4.2 : 4.8;
-          const gripOffsetY = wid === 'deagle' ? 1.6 : 3.0;
-          const gripOffsetZ = 0.5;
-          tpRifle.position.set(
-            _waHandRPos.x + gripOffsetX,
-            _waHandRPos.y + gripOffsetY,
-            _waHandRPos.z + gripOffsetZ,
-          );
-          tpRifle.updateMatrixWorld(true);
-        }
-
-        // 2) Aim right-hand grip IK onto pistol grip & left-hand support IK onto forend in world space
-        if (waOutput.weaponId && waOutput.supportHandIKWeight > 0.001 && tpRifle && tpRifle.visible) {
-          const wid = weapon.def.id;
-          if (wid === 'awp') _waRightGripTarget.set(0, -2.1, -0.5);
-          else if (wid === 'ak47') _waRightGripTarget.set(0, -2.2, -0.5);
-          else if (wid === 'm4a1') _waRightGripTarget.set(0, -1.9, -0.4);
-          else if (wid === 'm4a4') _waRightGripTarget.set(0, -2.0, -0.4);
-          else _waRightGripTarget.set(0, -1.8, -0.5);
-          tpRifle.localToWorld(_waRightGripTarget);
-          supportHandIK.solveRight(
-            {
-              upperarmR: localCheyanne.bones.upperarmR,
-              lowerarmR: localCheyanne.bones.lowerarmR,
-              handR: tpHandR,
-            },
-            _waRightGripTarget,
-            waOutput.supportHandIKWeight,
-          );
-
-          if (wid === 'awp') _waSupportTarget.set(-0.2, -0.5, -18.0);
-          else if (wid === 'deagle') _waSupportTarget.set(-0.5, -1.2, -1.5);
-          else _waSupportTarget.set(-0.2, -0.4, -15.5);
-          tpRifle.localToWorld(_waSupportTarget);
-          supportHandIK.solve(
-            {
-              upperarmL: localCheyanne.bones.upperarmL,
-              lowerarmL: localCheyanne.bones.lowerarmL,
-              handL: localCheyanne.bones.handL,
-              handR: tpHandR,
-            },
-            _waSupportTarget,
-            waOutput.supportHandIKWeight,
-          );
-        }
+        const hitFlinch = localCheyanne.animator.hitReactions.phase !== 'NONE' ? 1 : 0;
+        localCheyanne.updateAnimatorDetails({
+          timeMs: now,
+          dt: frameDt,
+          moveFactor: Math.min(1, instSpeed / 220),
+          airborne,
+          hitFlinch,
+          aimPitch: player.pitch,
+          holdingGun: true,
+          weaponId: weapon.def.id,
+          fireKick: weapon.fireKick,
+          weaponPoseExternallyDriven: true,
+          phaseOffset: 0,
+        });
+        // Weapon mount + dual-hand IK already ran inside animator.update (postPoseHook) so the
+        // cloth solver collided against the final IK arm pose.
         latestAnimStepMs = animSnap.updateCostMs;
         localAnimDevPanel?.updateOverlay(animSnap);
       }
@@ -1809,9 +1854,9 @@ const render = (alpha: number): void => {
     _tpvBack.set(0, 0, 1).applyQuaternion(player.camera.quaternion).normalize();
     _tpvRight.set(1, 0, 0).applyQuaternion(player.camera.quaternion).normalize();
     _tpvTarget.copy(player.camera.position)
-      .addScaledVector(_tpvBack, TPV_DIST)
-      .addScaledVector(_tpvRight, TPV_RIGHT);
-    _tpvTarget.y += TPV_UP;
+      .addScaledVector(_tpvBack, TPV_DIST * TPV_QA_ZOOM)
+      .addScaledVector(_tpvRight, TPV_RIGHT * TPV_QA_ZOOM);
+    _tpvTarget.y += TPV_UP * TPV_QA_ZOOM;
     _tpvDir.subVectors(_tpvTarget, player.camera.position);
     const fullDist = _tpvDir.length();
     if (fullDist > 1) {
@@ -1823,10 +1868,45 @@ const render = (alpha: number): void => {
       const safeDist = wallHits.length > 0 ? Math.max(12, wallHits[0].distance - 8) : fullDist;
       player.camera.position.addScaledVector(_tpvDir, safeDist);
     }
+    if (TPV_QA_PITCH) player.camera.rotation.x = Math.max(-1.396, Math.min(1.396, player.camera.rotation.x - TPV_QA_PITCH));
     player.camera.updateMatrixWorld(true);
+
+    // WP 4.2: projected reticle. Draws a ring at the screen position of the TP
+    // muzzle's forward ray evaluated at the camera aim distance, so the player can
+    // read where the weapon is actually pointing while it converges (flick lag,
+    // recoil kick) instead of trusting the fixed centre crosshair.
+    if (localCheyanne?.rifle && localCheyanne.rifle.visible) {
+      const tpRifleVis = localCheyanne.rifle;
+      const [rmx, rmy, rmz] = TP_MUZZLE_OFFSETS[weapon.def.id];
+      _tpReticleMuzzle.set(rmx, rmy, rmz);
+      tpRifleVis.localToWorld(_tpReticleMuzzle);
+      tpRifleVis.getWorldQuaternion(_tpReticleQ);
+      _tpReticleDir.set(0, 0, -1).applyQuaternion(_tpReticleQ);
+      const cosA = _tpReticleDir.dot(_tpvCamDir);
+      if (cosA > 0.2) {
+        _tpReticleP.copy(_tpReticleMuzzle).addScaledVector(_tpReticleDir, tpConvergeDist / cosA);
+        player.camera.matrixWorldInverse.copy(player.camera.matrixWorld).invert();
+        _tpReticleP.project(player.camera);
+        if (_tpReticleP.z < 1 && Math.abs(_tpReticleP.x) < 1.08 && Math.abs(_tpReticleP.y) < 1.08) {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          // Ring fades/brightens with muzzle-aim mismatch: dim while converging.
+          const mismatch = Math.min(1, (1 - cosA) / 0.12);
+          ui.setProjectedReticle(
+            (_tpReticleP.x * 0.5 + 0.5) * vw,
+            (-_tpReticleP.y * 0.5 + 0.5) * vh,
+            true,
+            0.35 + 0.55 * (1 - mismatch),
+          );
+          tpReticleShown = true;
+        }
+      }
+    }
   } else if (localCheyanne && localCheyanne.root.visible) {
     localCheyanne.root.visible = false;
   }
+  if (!tpReticleShown) ui.setProjectedReticle(0, 0, false);
+  tpReticleShown = false;
 
   // Stationary test bot update (BLOCKING 5): fires m4a1 straight along +Z every 1s
   if (testBot) {
@@ -1852,27 +1932,6 @@ const render = (alpha: number): void => {
         lookDeltaPitch: 0,
         justLanded: false,
       });
-      testBot.updatePose({
-        time: now,
-        dt: botDt,
-        moveFactor: 0,
-        fwdFactor: 0,
-        strafeFactor: 0,
-        stride: 0,
-        movePhase: 0,
-        airborne: false,
-        vy: 0,
-        turnRate: 0,
-        landDip: 0,
-        hitFlinch: 0,
-        aimPitch: 0,
-        crouch: 0,
-        holdingGun: true,
-        weaponId: 'm4a1',
-        fireKick: botFirePressed ? 1 : 0,
-        reloadProgress: 0,
-        phaseOffset: 0.5,
-      });
       if (testBot.animator) {
         testBot.animator.update({
           rawDelta: botDt,
@@ -1884,6 +1943,7 @@ const render = (alpha: number): void => {
           justJumped: false,
           justLanded: false,
           desiredHeadingRad: Math.PI,
+          aimPitchRad: 0,
           aiming: false,
           weaponAdditiveContext: {
             aiming: false,
@@ -1892,39 +1952,57 @@ const render = (alpha: number): void => {
             supportHandIKWeight: botWaOut.supportHandIKWeight,
             advanceTime: botWaOut.advanceTime,
           },
+          groundColliders: coverMeshes,
           fallbackGroundY: TEST_BOT_POS.y,
+        });
+        testBot.updateAnimatorDetails({
+          timeMs: now,
+          dt: botDt,
+          moveFactor: 0,
+          airborne: false,
+          hitFlinch: testBot.animator.hitReactions.phase !== 'NONE' ? 1 : 0,
+          aimPitch: 0,
+          holdingGun: true,
+          weaponId: 'm4a1',
+          fireKick: botFirePressed ? 1 : 0,
+          phaseOffset: 0.5,
         });
         const botHandR = testBot.bones.handR;
         const botRifle = testBot.rifle;
+        _botConverge.set(TEST_BOT_POS.x, TEST_BOT_POS.y + 52, TEST_BOT_POS.z + 400);
         if (botHandR && botRifle && botRifle.visible) {
-          botHandR.updateWorldMatrix(true, false);
-          botHandR.getWorldPosition(_botHandRPos);
-          testBot.root.worldToLocal(_botHandRPos);
-          botRifle.position.set(_botHandRPos.x + 4.8, _botHandRPos.y + 3.0, _botHandRPos.z + 0.5);
-          botRifle.updateMatrixWorld(true);
+          botWeaponMount.update(
+            testBot.root,
+            {
+              clavicleR: testBot.bones.clavicleR,
+              upperarmR: testBot.bones.upperarmR,
+              handR: botHandR,
+            },
+            botRifle,
+            {
+              weaponId: 'm4a1',
+              yawRad: Math.PI,
+              pitchRad: 0,
+              recoil: botWaOut.recoilOffset,
+              sway: botWaOut.sway,
+              delta: botDt,
+              weight: botWaOut.supportHandIKWeight,
+              converge: { point: _botConverge, weight: botWaOut.supportHandIKWeight },
+            },
+          );
           if (botWaOut.supportHandIKWeight > 0.001) {
-            _botRightGripTarget.set(0, -1.9, -0.4);
-            botRifle.localToWorld(_botRightGripTarget);
-            supportHandIK.solveRight(
+            applyWeaponDualHandIK(
+              supportHandIK,
               {
                 upperarmR: testBot.bones.upperarmR,
                 lowerarmR: testBot.bones.lowerarmR,
                 handR: botHandR,
-              },
-              _botRightGripTarget,
-              botWaOut.supportHandIKWeight,
-            );
-
-            _botSupportTarget.set(-0.2, -0.4, -15.5);
-            botRifle.localToWorld(_botSupportTarget);
-            supportHandIK.solve(
-              {
                 upperarmL: testBot.bones.upperarmL,
                 lowerarmL: testBot.bones.lowerarmL,
                 handL: testBot.bones.handL,
-                handR: botHandR,
               },
-              _botSupportTarget,
+              botRifle,
+              'm4a1',
               botWaOut.supportHandIKWeight,
             );
           }
@@ -1939,8 +2017,7 @@ const render = (alpha: number): void => {
         const pz = player.position.z;
         const px = player.position.x;
         const py = player.position.y;
-        const eyeOffset = player.crouching ? 46 : 64;
-        const footY = py - eyeOffset;
+        const footY = py - player.eyeHeight;
         if (
           pz > _botMuzzlePos.z &&
           pz < _botEndPos.z &&
@@ -1988,8 +2065,9 @@ const render = (alpha: number): void => {
       justJumped: false,
       justLanded: false,
       desiredHeadingRad: player.yaw,
+      aimPitchRad: player.pitch,
       aiming: false,
-      fallbackGroundY: player.position.y - (player.crouching ? 46 : 64),
+      fallbackGroundY: player.position.y - player.eyeHeight,
     });
   }
 
@@ -2048,6 +2126,27 @@ const render = (alpha: number): void => {
   }
 };
 
+const qaLoadTime = performance.now();
+if (QA_CAPSHEET > 0) {
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'F8' || e.repeat) return;
+    if (qaCap.armed) return;
+    if (qaCap.img && qaCap.index >= QA_CAPSHEET) {
+      // Second press after a finished sheet clears it and re-arms.
+      qaCap.img.remove();
+      qaCap.img = null;
+      qaCap.sheet = null;
+      qaCap.index = 0;
+      qaCap.armed = true;
+      return;
+    }
+    qaCap.img?.remove();
+    qaCap.img = null;
+    qaCap.sheet = null;
+    qaCap.index = 0;
+    qaCap.armed = true;
+  });
+}
 renderer.setAnimationLoop(() => {
   const locked = input.isLocked;
   if (locked !== wasLocked) {
@@ -2062,6 +2161,14 @@ renderer.setAnimationLoop(() => {
   }
   const frame = clock.advance(simulateTick);
   render(frame.alpha);
+  if (QA_CAPSHEET > 0) {
+    if (QA_CAP_AFTER > 0 && !qaCap.armed && !qaCap.img && performance.now() - qaLoadTime > QA_CAP_AFTER && player.horizontalSpeed > 60) {
+      qaCap.sheet = null;
+      qaCap.index = 0;
+      qaCap.armed = true;
+    }
+    qaCaptureFrame();
+  }
 });
 
 renderer.domElement.addEventListener('click', () => {

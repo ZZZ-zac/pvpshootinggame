@@ -139,6 +139,8 @@ export interface WeaponAnimatorOutput {
   supportHandIKWeight: number;
   recoilOffset: THREE.Vector3;
   sway: WeaponSwayOutput;
+  /** Increments when a one-shot weapon action must restart its additive animation clip. */
+  clipRestartToken: number;
   frozenByCharacterState: boolean;
   muzzleFlashFired: boolean;
   shellEjectFired: boolean;
@@ -172,6 +174,7 @@ export class WeaponAnimator {
   supportHandIKWeight = 0;
 
   readonly recoilOffset = new THREE.Vector3();
+  clipRestartToken = 0;
   private pendingRecoilEvent: CameraRecoilEvent | null = null;
 
   private activeClipName: string | null = null;
@@ -295,7 +298,8 @@ export class WeaponAnimator {
       case 'FIRING':
         this.stateDuration = spec.fireDuration;
         this.fireCooldown = spec.fireInterval;
-        // Fire animation clips disabled by user decision: keep previous ADS/IDLE clip
+        this.setActiveClip(`${id}_fire`, spec.crossfadeSec);
+        this.clipRestartToken++;
         // Trigger recoil impulse + camera kick event
         this.recoilOffset.z += id === 'sniper' ? 0.12 : 0.05;
         this.recoilOffset.x += spec.recoilRad;
@@ -396,7 +400,9 @@ export class WeaponAnimator {
       const ikTarget =
         id !== null &&
         this.state !== 'UNEQUIPPED' &&
+        this.state !== 'EQUIPPING' &&
         this.state !== 'UNEQUIPPING' &&
+        this.state !== 'BOLTING' &&
         this.state !== 'RELOADING'
           ? 1
           : 0;
@@ -476,6 +482,7 @@ export class WeaponAnimator {
         lagRotY: this.lagYaw,
         landDipY,
       },
+      clipRestartToken: this.clipRestartToken,
       frozenByCharacterState: frozen,
       muzzleFlashFired,
       shellEjectFired,

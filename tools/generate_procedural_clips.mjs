@@ -140,17 +140,26 @@ function worldEulerToAdditiveQ(rest, boneName, rx, ry, rz) {
   return baseQ.clone().invert().multiply(hitQ).normalize();
 }
 
-/** Two-lobe knee flexion curve (stance soft bend + deep swing bend, never locked at 0°). */
+/**
+ * Two-lobe knee flexion curve (stance absorption bend peaking just after
+ * heel-strike + deep swing bend, never locked at 0°). The larger stance base
+ * keeps the leg compliant for FootIK foot locking and reads as a human stride
+ * instead of a stilted "straight-leg" gait.
+ */
 function kneeFlexRad(phase, stanceFraction, stancePeakRad, swingPeakRad) {
   const p = ((phase % 1) + 1) % 1;
   if (p < stanceFraction) {
     const u = p / stanceFraction;
-    const base = 0.09 + (stancePeakRad - 0.09) * Math.sin(u * Math.PI);
-    const preLift = smoothstep(0.75, 1.0, u) * (swingPeakRad * 0.28);
-    return Math.max(0.08, base + preLift);
+    // Early absorption peak (~u=0.35), partial re-extension at terminal stance.
+    const absorption = Math.sin(Math.pow(u, 0.8) * Math.PI) * (1 - 0.35 * smoothstep(0.7, 1.0, u));
+    const base = 0.15 + (stancePeakRad - 0.15) * absorption;
+    const preLift = smoothstep(0.78, 1.0, u) * (swingPeakRad * 0.30);
+    return Math.max(0.12, base + preLift);
   }
   const u = (p - stanceFraction) / (1 - stanceFraction);
-  return Math.max(0.08, 0.14 + (swingPeakRad - 0.14) * Math.pow(Math.sin(u * Math.PI), 0.85));
+  // Swing peak slightly before mid-swing so the shank reaches forward early.
+  const peak = Math.sin(Math.pow(Math.min(1, u * 1.08), 0.85) * Math.PI);
+  return Math.max(0.12, 0.2 + (swingPeakRad - 0.2) * peak);
 }
 
 function footClearanceY(rest, boneQuats, pelvisLocalT) {
@@ -211,10 +220,24 @@ function makeLocomotionFrame(rest, p, params, rngNoise) {
     const hipPitch = -(hipAmpDeg * DEG) * Math.cos(tau * lp) - crouchDropM * 0.95;
     const hipRoll = strafeDir * (14 * DEG * Math.sin(tau * lp)) + sign * (crouchDropM > 0.1 ? 3 * DEG : 0);
     const hipYaw = turnDir * sign * 12 * DEG * Math.sin(tau * lp);
-    const inPushOff = lp > stanceFraction - 0.16 && lp < stanceFraction + 0.06;
-    const pushAmt = inPushOff ? Math.sin(smoothstep(stanceFraction - 0.16, stanceFraction + 0.06, lp) * Math.PI) : 0;
-    const anklePitch = -(hipPitch + knee) * 0.42 + pushAmt * (22 + 12 * walkRunBlend) * DEG;
-    const ballPitch = -pushAmt * (28 + 14 * walkRunBlend) * DEG;
+    // Heel-strike -> foot-flat -> heel-rise -> toe-off roll (stance),
+    // dorsiflexion for toe clearance (swing). "+" ankle pitch = toes down.
+    const flat = -(hipPitch + knee) * 0.42;
+    let anklePitch = flat;
+    let ballPitch = 0;
+    if (lp < stanceFraction) {
+      const u = lp / stanceFraction;
+      const strike = (1 - smoothstep(0.0, 0.16, u)) * (9 + 6 * walkRunBlend) * DEG;
+      const rise = smoothstep(0.70, 1.05, u);
+      anklePitch = flat - strike + rise * (24 + 16 * walkRunBlend) * DEG;
+      ballPitch = -rise * (30 + 14 * walkRunBlend) * DEG;
+    } else {
+      const u = (lp - stanceFraction) / (1 - stanceFraction);
+      const off = 1 - smoothstep(0.0, 0.28, u);
+      const clear = Math.sin(Math.min(1, u / 0.85) * Math.PI) * (7 + 4 * walkRunBlend) * DEG;
+      anklePitch = flat + off * 13 * DEG - clear;
+      ballPitch = -off * 12 * DEG;
+    }
     q[`thigh_${side}`] = worldEulerToLocalQ(rest, `thigh_${side}`, hipPitch, hipYaw, hipRoll);
     q[`calf_${side}`] = worldEulerToLocalQ(rest, `calf_${side}`, knee, 0, 0);
     q[`foot_${side}`] = worldEulerToLocalQ(rest, `foot_${side}`, anklePitch, 0, -hipRoll * 0.4);
@@ -236,18 +259,21 @@ function makeLocomotionFrame(rest, p, params, rngNoise) {
     legSolve('r', 0.5, -1);
   }
 
-  // Arms hang down from T-pose (~76 deg Z), swing opposite legs
+  // Arms hang down from T-pose (~76 deg Z), swing opposite legs with a small
+  // phase lag (elbow follows the hand), damping while strafing.
   const armDrop = 74 * DEG;
   const armSwing = armSwingDeg * DEG;
-  const swingL = isIdle ? 1.5 * DEG * Math.sin(breathPhase) : armSwing * Math.cos(tau * p);
-  const swingR = isIdle ? 1.5 * DEG * Math.sin(breathPhase + 0.4) : -armSwing * Math.cos(tau * p);
-  q.clavicle_l = worldEulerToLocalQ(rest, 'clavicle_l', 0, 0, -3 * DEG);
-  q.clavicle_r = worldEulerToLocalQ(rest, 'clavicle_r', 0, 0, 3 * DEG);
-  q.upperarm_l = worldEulerToLocalQ(rest, 'upperarm_l', -swingL - 4 * DEG, 0, -armDrop + strafeDir * 6 * DEG);
-  q.upperarm_r = worldEulerToLocalQ(rest, 'upperarm_r', -swingR - 4 * DEG, 0, armDrop + strafeDir * 6 * DEG);
+  const strafeDamp = strafeDir !== 0 ? 0.45 : 1;
+  const swingL = isIdle ? 1.5 * DEG * Math.sin(breathPhase) : armSwing * strafeDamp * Math.cos(tau * (p - 0.035));
+  const swingR = isIdle ? 1.5 * DEG * Math.sin(breathPhase + 0.4) : -armSwing * strafeDamp * Math.cos(tau * (p - 0.035));
+  const clavLift = strafeDir !== 0 ? 1.5 * DEG : 0;
+  q.clavicle_l = worldEulerToLocalQ(rest, 'clavicle_l', -clavLift, 0, -3 * DEG);
+  q.clavicle_r = worldEulerToLocalQ(rest, 'clavicle_r', -clavLift, 0, 3 * DEG);
+  q.upperarm_l = worldEulerToLocalQ(rest, 'upperarm_l', -swingL - 4 * DEG, 0, -armDrop + strafeDir * 8 * DEG);
+  q.upperarm_r = worldEulerToLocalQ(rest, 'upperarm_r', -swingR - 4 * DEG, 0, armDrop + strafeDir * 8 * DEG);
   const elbowBase = (18 + 52 * walkRunBlend) * DEG;
-  q.lowerarm_l = worldEulerToLocalQ(rest, 'lowerarm_l', -(elbowBase + Math.max(0, swingL) * 0.6), 0, 0);
-  q.lowerarm_r = worldEulerToLocalQ(rest, 'lowerarm_r', -(elbowBase + Math.max(0, swingR) * 0.6), 0, 0);
+  q.lowerarm_l = worldEulerToLocalQ(rest, 'lowerarm_l', -(elbowBase + Math.max(0, swingL) * 0.7), 0, 0);
+  q.lowerarm_r = worldEulerToLocalQ(rest, 'lowerarm_r', -(elbowBase + Math.max(0, swingR) * 0.7), 0, 0);
   q.hand_l = worldEulerToLocalQ(rest, 'hand_l', 0, 0, 0);
   q.hand_r = worldEulerToLocalQ(rest, 'hand_r', 0, 0, 0);
 
@@ -366,15 +392,15 @@ function generateAllClips(rest) {
   // 14 locomotion clips (shared parameterized gait model)
   const locoSpecs = [
     { name: 'idle', duration: 2.40, loop: true, isIdle: true, walkRunBlend: 0, hipAmpDeg: 0, kneeStanceDeg: 5, kneeSwingDeg: 5, torsoPitchDeg: 2, armSwingDeg: 0, stanceFraction: 1, crouchDropM: 0, bobAmpM: 0, swayAmpM: 0.012, yawAmpDeg: 0, strideLength_m: 0, referenceSpeed_ms: 0 },
-    { name: 'walk', duration: 0.85, loop: true, walkRunBlend: 0, hipAmpDeg: 28, kneeStanceDeg: 12, kneeSwingDeg: 62, torsoPitchDeg: 7, armSwingDeg: 22, stanceFraction: 0.62, crouchDropM: 0.02, bobAmpM: 0.032, swayAmpM: 0.018, yawAmpDeg: 4.5, strideLength_m: 2.65, referenceSpeed_ms: 3.1 },
-    { name: 'run', duration: 0.58, loop: true, flightPhase: true, walkRunBlend: 0.78, hipAmpDeg: 30, kneeStanceDeg: 14, kneeSwingDeg: 48, torsoPitchDeg: 17, armSwingDeg: 42, stanceFraction: 0.54, crouchDropM: 0.04, bobAmpM: 0.045, swayAmpM: 0.022, yawAmpDeg: 7.0, strideLength_m: 3.45, referenceSpeed_ms: 5.95 },
-    { name: 'sprint', duration: 0.48, loop: true, flightPhase: true, walkRunBlend: 1.0, hipAmpDeg: 38, kneeStanceDeg: 15, kneeSwingDeg: 58, torsoPitchDeg: 23, armSwingDeg: 52, stanceFraction: 0.48, crouchDropM: 0.05, bobAmpM: 0.055, swayAmpM: 0.025, yawAmpDeg: 8.5, strideLength_m: 3.36, referenceSpeed_ms: 7.0 },
+    { name: 'walk', duration: 0.85, loop: true, walkRunBlend: 0, hipAmpDeg: 28, kneeStanceDeg: 23, kneeSwingDeg: 62, torsoPitchDeg: 7, armSwingDeg: 22, stanceFraction: 0.62, crouchDropM: 0.02, bobAmpM: 0.032, swayAmpM: 0.018, yawAmpDeg: 4.5, strideLength_m: 2.65, referenceSpeed_ms: 3.1 },
+    { name: 'run', duration: 0.58, loop: true, flightPhase: true, walkRunBlend: 0.78, hipAmpDeg: 30, kneeStanceDeg: 34, kneeSwingDeg: 48, torsoPitchDeg: 17, armSwingDeg: 42, stanceFraction: 0.54, crouchDropM: 0.04, bobAmpM: 0.045, swayAmpM: 0.022, yawAmpDeg: 7.0, strideLength_m: 3.45, referenceSpeed_ms: 5.95 },
+    { name: 'sprint', duration: 0.48, loop: true, flightPhase: true, walkRunBlend: 1.0, hipAmpDeg: 38, kneeStanceDeg: 40, kneeSwingDeg: 58, torsoPitchDeg: 23, armSwingDeg: 52, stanceFraction: 0.48, crouchDropM: 0.05, bobAmpM: 0.055, swayAmpM: 0.025, yawAmpDeg: 8.5, strideLength_m: 3.36, referenceSpeed_ms: 7.0 },
     { name: 'crouch_idle', duration: 2.40, loop: true, isIdle: false, walkRunBlend: 0, hipAmpDeg: 0, kneeStanceDeg: 58, kneeSwingDeg: 58, torsoPitchDeg: 16, armSwingDeg: 0, stanceFraction: 1, crouchDropM: 0.42, bobAmpM: 0.008, swayAmpM: 0.010, yawAmpDeg: 0, strideLength_m: 0, referenceSpeed_ms: 0 },
     { name: 'crouch_walk', duration: 1.10, loop: true, walkRunBlend: 0.15, hipAmpDeg: 20, kneeStanceDeg: 54, kneeSwingDeg: 74, torsoPitchDeg: 18, armSwingDeg: 14, stanceFraction: 0.68, crouchDropM: 0.38, bobAmpM: 0.020, swayAmpM: 0.016, yawAmpDeg: 3.0, strideLength_m: 1.92, referenceSpeed_ms: 1.75 },
-    { name: 'strafe_l', duration: 0.68, loop: true, walkRunBlend: 0.25, hipAmpDeg: 14, kneeStanceDeg: 14, kneeSwingDeg: 52, torsoPitchDeg: 8, armSwingDeg: 14, stanceFraction: 0.58, crouchDropM: 0.04, bobAmpM: 0.028, swayAmpM: 0.025, yawAmpDeg: 2.0, strafeDir: 1, strideLength_m: 1.56, referenceSpeed_ms: 2.3 },
-    { name: 'strafe_r', duration: 0.68, loop: true, walkRunBlend: 0.25, hipAmpDeg: 14, kneeStanceDeg: 14, kneeSwingDeg: 52, torsoPitchDeg: 8, armSwingDeg: 14, stanceFraction: 0.58, crouchDropM: 0.04, bobAmpM: 0.028, swayAmpM: 0.025, yawAmpDeg: 2.0, strafeDir: -1, strideLength_m: 1.56, referenceSpeed_ms: 2.3 },
-    { name: 'turn_l', duration: 0.50, loop: true, walkRunBlend: 0, hipAmpDeg: 12, kneeStanceDeg: 12, kneeSwingDeg: 40, torsoPitchDeg: 5, armSwingDeg: 10, stanceFraction: 0.65, crouchDropM: 0.02, bobAmpM: 0.018, swayAmpM: 0.012, yawAmpDeg: 3.0, turnDir: 1, strideLength_m: 0.4, referenceSpeed_ms: 0 },
-    { name: 'turn_r', duration: 0.50, loop: true, walkRunBlend: 0, hipAmpDeg: 12, kneeStanceDeg: 12, kneeSwingDeg: 40, torsoPitchDeg: 5, armSwingDeg: 10, stanceFraction: 0.65, crouchDropM: 0.02, bobAmpM: 0.018, swayAmpM: 0.012, yawAmpDeg: 3.0, turnDir: -1, strideLength_m: 0.4, referenceSpeed_ms: 0 },
+    { name: 'strafe_l', duration: 0.68, loop: true, walkRunBlend: 0.25, hipAmpDeg: 14, kneeStanceDeg: 27, kneeSwingDeg: 52, torsoPitchDeg: 8, armSwingDeg: 14, stanceFraction: 0.58, crouchDropM: 0.04, bobAmpM: 0.028, swayAmpM: 0.025, yawAmpDeg: 2.0, strafeDir: 1, strideLength_m: 1.56, referenceSpeed_ms: 2.3 },
+    { name: 'strafe_r', duration: 0.68, loop: true, walkRunBlend: 0.25, hipAmpDeg: 14, kneeStanceDeg: 27, kneeSwingDeg: 52, torsoPitchDeg: 8, armSwingDeg: 14, stanceFraction: 0.58, crouchDropM: 0.04, bobAmpM: 0.028, swayAmpM: 0.025, yawAmpDeg: 2.0, strafeDir: -1, strideLength_m: 1.56, referenceSpeed_ms: 2.3 },
+    { name: 'turn_l', duration: 0.50, loop: true, walkRunBlend: 0, hipAmpDeg: 12, kneeStanceDeg: 23, kneeSwingDeg: 40, torsoPitchDeg: 5, armSwingDeg: 10, stanceFraction: 0.65, crouchDropM: 0.02, bobAmpM: 0.018, swayAmpM: 0.012, yawAmpDeg: 3.0, turnDir: 1, strideLength_m: 0.4, referenceSpeed_ms: 0 },
+    { name: 'turn_r', duration: 0.50, loop: true, walkRunBlend: 0, hipAmpDeg: 12, kneeStanceDeg: 23, kneeSwingDeg: 40, torsoPitchDeg: 5, armSwingDeg: 10, stanceFraction: 0.65, crouchDropM: 0.02, bobAmpM: 0.018, swayAmpM: 0.012, yawAmpDeg: 3.0, turnDir: -1, strideLength_m: 0.4, referenceSpeed_ms: 0 },
   ];
 
   for (const spec of locoSpecs) {
@@ -409,6 +435,8 @@ function generateAllClips(rest) {
     const frames = times.map((t, i) => {
       const u = i / (times.length - 1);
       let crouch = 0, thigh = 0, knee = 0.1, armRaise = 0, torsoP = 8 * DEG;
+      // Biomechanical asymmetry: airborne poses are never perfectly symmetric.
+      let asym = 0;
       if (spec.name === 'jump_start') {
         const ant = Math.sin(smoothstep(0, 0.45, u) * Math.PI);
         const ext = smoothstep(0.4, 1.0, u);
@@ -418,6 +446,7 @@ function generateAllClips(rest) {
         armRaise = 48 * DEG * ext;
         torsoP = (18 * ant + 6 * ext) * DEG;
       } else if (spec.name === 'jump_apex') {
+        asym = 0.8 + 0.2 * Math.sin(u * Math.PI * 2);
         const w = Math.sin(u * Math.PI * 2);
         crouch = -0.10 + 0.02 * w;
         thigh = -36 * DEG + 5 * DEG * w;
@@ -425,6 +454,7 @@ function generateAllClips(rest) {
         armRaise = 42 * DEG;
         torsoP = 10 * DEG;
       } else if (spec.name === 'jump_fall') {
+        asym = 0.55;
         const w = Math.sin(u * Math.PI * 2);
         crouch = -0.05 + 0.015 * w;
         thigh = -14 * DEG + 4 * DEG * w;
@@ -432,6 +462,7 @@ function generateAllClips(rest) {
         armRaise = 24 * DEG;
         torsoP = 14 * DEG;
       } else {
+        asym = 0.9 + 0.1 * Math.sin(u * Math.PI);
         const dip = Math.sin(Math.pow(u, 0.65) * Math.PI);
         crouch = 0.30 * dip;
         thigh = -34 * DEG * dip;
@@ -439,6 +470,10 @@ function generateAllClips(rest) {
         armRaise = 28 * DEG * dip;
         torsoP = (20 * dip + 4) * DEG;
       }
+      const thighL = thigh - asym * 7 * DEG;
+      const thighR = thigh + asym * 4 * DEG;
+      const kneeL = knee + asym * 14 * DEG;
+      const kneeR = knee - asym * 6 * DEG;
       const q = {
         root: rest.restLocalQ.get('root').clone(),
         pelvis: worldEulerToLocalQ(rest, 'pelvis', torsoP * 0.2, 0, 0),
@@ -448,19 +483,19 @@ function generateAllClips(rest) {
         head: worldEulerToLocalQ(rest, 'head', -torsoP * 0.25, 0, 0),
         clavicle_l: worldEulerToLocalQ(rest, 'clavicle_l', 0, 0, -4 * DEG),
         clavicle_r: worldEulerToLocalQ(rest, 'clavicle_r', 0, 0, 4 * DEG),
-        upperarm_l: worldEulerToLocalQ(rest, 'upperarm_l', -armRaise, 0, -68 * DEG),
-        upperarm_r: worldEulerToLocalQ(rest, 'upperarm_r', -armRaise, 0, 68 * DEG),
-        lowerarm_l: worldEulerToLocalQ(rest, 'lowerarm_l', -28 * DEG, 0, 0),
-        lowerarm_r: worldEulerToLocalQ(rest, 'lowerarm_r', -28 * DEG, 0, 0),
+        upperarm_l: worldEulerToLocalQ(rest, 'upperarm_l', -armRaise - asym * 9 * DEG, 0, -68 * DEG),
+        upperarm_r: worldEulerToLocalQ(rest, 'upperarm_r', -armRaise + asym * 5 * DEG, 0, 68 * DEG),
+        lowerarm_l: worldEulerToLocalQ(rest, 'lowerarm_l', -(28 + asym * 10) * DEG, 0, 0),
+        lowerarm_r: worldEulerToLocalQ(rest, 'lowerarm_r', -(28 + asym * 3) * DEG, 0, 0),
         hand_l: worldEulerToLocalQ(rest, 'hand_l', 0, 0, 0),
         hand_r: worldEulerToLocalQ(rest, 'hand_r', 0, 0, 0),
-        thigh_l: worldEulerToLocalQ(rest, 'thigh_l', thigh, 0, 0.03),
-        calf_l: worldEulerToLocalQ(rest, 'calf_l', knee, 0, 0),
-        foot_l: worldEulerToLocalQ(rest, 'foot_l', -(thigh + knee) * 0.4, 0, 0),
+        thigh_l: worldEulerToLocalQ(rest, 'thigh_l', thighL, 0, 0.03),
+        calf_l: worldEulerToLocalQ(rest, 'calf_l', kneeL, 0, 0),
+        foot_l: worldEulerToLocalQ(rest, 'foot_l', -(thighL + kneeL) * 0.4 - asym * 4 * DEG, 0, 0),
         ball_l: worldEulerToLocalQ(rest, 'ball_l', -10 * DEG * Math.max(0, crouch), 0, 0),
-        thigh_r: worldEulerToLocalQ(rest, 'thigh_r', thigh, 0, -0.03),
-        calf_r: worldEulerToLocalQ(rest, 'calf_r', knee, 0, 0),
-        foot_r: worldEulerToLocalQ(rest, 'foot_r', -(thigh + knee) * 0.4, 0, 0),
+        thigh_r: worldEulerToLocalQ(rest, 'thigh_r', thighR, 0, -0.03),
+        calf_r: worldEulerToLocalQ(rest, 'calf_r', kneeR, 0, 0),
+        foot_r: worldEulerToLocalQ(rest, 'foot_r', -(thighR + kneeR) * 0.4 + asym * 2 * DEG, 0, 0),
         ball_r: worldEulerToLocalQ(rest, 'ball_r', -10 * DEG * Math.max(0, crouch), 0, 0),
       };
       return { quats: q, pelvisT: buildPelvisLocalT(rest, 0, -crouch, 0), rootT: new THREE.Vector3(0, 0, 0) };

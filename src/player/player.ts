@@ -27,6 +27,13 @@ export class Player implements MotionState {
   readonly keys = new Set<string>();
   readonly camera: THREE.PerspectiveCamera;
   private previousPosition = this.position.clone();
+  /**
+   * WP 5.2: render-time interpolated player transform (set by syncCamera(alpha)). The camera has
+   * always been interpolated between fixed-tick states, but the TPV character root was snapped to
+   * the raw 64 Hz tick position, so the body juddered against the camera at render rate.
+   */
+  readonly renderPosition = this.position.clone();
+  renderYaw = 0;
   private colliders: Collider[];
   private keybinds: Keybinds = { ...DEFAULT_KEYBINDS };
 
@@ -140,6 +147,8 @@ export class Player implements MotionState {
 
   syncCamera(alpha = 1): void {
     this.camera.position.lerpVectors(this.previousPosition, this.position, alpha);
+    this.renderPosition.lerpVectors(this.previousPosition, this.position, alpha);
+    this.renderYaw = this.yaw;
     // CS2 view_recoil_tracking = 0.45: camera visually kicks 45% of aimPunch while bullets follow 100%
     this.camera.rotation.y = this.yaw + this.aimPunchYaw * CS2.viewRecoilTracking;
     this.camera.rotation.x = clamp(this.pitch + this.aimPunchPitch * CS2.viewRecoilTracking, -PITCH_LIMIT, PITCH_LIMIT);
